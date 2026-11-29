@@ -15,11 +15,27 @@ ask_yn() {
     done
 }
 
+# tailscaled が実際にコマンドを受け付けているか（ログイン状態は問わない）
+tailscaled_ready() {
+    sudo systemctl is-active --quiet tailscaled.service 2>/dev/null &&
+        sudo tailscale status >/dev/null 2>&1
+}
+
 sudo timedatectl set-timezone Asia/Tokyo
 sudo pacman -Syu --needed --noconfirm curl git
 
 # --- Tailscale インストール ---
 curl -fsSL https://tailscale.com/install.sh | sudo sh
+
+# 公式インストーラはパッケージを入れるだけでサービスを起動しないことがある。
+# スナップショット復元直後も service が停止したままになり、
+# `tailscale up` が「failed to connect to local tailscaled」で失敗する。
+# authkey の入力より前に必ずデーモンを起動しておく。
+if command -v systemctl &>/dev/null && ! tailscaled_ready; then
+    echo "[info] tailscaled.service を起動します..."
+    sudo systemctl enable --now tailscaled.service 2>/dev/null || \
+        echo "[warn] tailscaled.service の起動に失敗しました。'sudo systemctl status tailscaled' を確認してください。"
+fi
 
 echo ""
 if ask_yn "Tailscale の authkey がありますか？"; then
@@ -44,7 +60,17 @@ if [ "$USE_TS_AUTHKEY" = true ]; then
         fi
         unset TS_AUTHKEY
         echo ""
-        echo "[error] Tailscale の認証に失敗しました（authkey が無効・期限切れの可能性があります）。"
+        # `tailscale up` の失敗には authkey 以外 (デーモン未起動など) も含まれるので切り分ける。
+        if ! tailscaled_ready; then
+            echo "[error] tailscaled に接続できません。authkey の問題ではありません。"
+            echo "        'sudo systemctl status tailscaled' / 'sudo journalctl -u tailscaled -n 50' を確認してください。"
+            echo "[info] tailscaled.service の再起動を試みます..."
+            if command -v systemctl &>/dev/null; then
+                sudo systemctl restart tailscaled.service 2>/dev/null || true
+            fi
+        else
+            echo "[error] Tailscale の認証に失敗しました（authkey が無効・期限切れの可能性があります）。"
+        fi
         echo "次の方法を選択してください:"
         echo "  1) 別の Tailscale Auth key を試す"
         echo "  2) 通常の Webブラウザ認証をする"
