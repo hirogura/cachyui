@@ -95,26 +95,160 @@ def _validate_wifi_device(device: str) -> str:
     return device
 
 
+# --- selfEx: 別ポートを公開せず cachy-UI と同一オリジンで右ペインに埋め込む ---
+# ルート定義より前に必要なので、ここで定数を宣言する (get_primary_user はまだ定義前)
+try:
+    _SELFEX_HOME = pwd.getpwuid(1000).pw_dir
+except KeyError:
+    _SELFEX_HOME = str(Path.home())
+SELFEX_PORT = int(os.environ.get("SELFEX_PORT", "3362"))
+SELFEX_DIR = Path(_SELFEX_HOME) / "workspace" / "selfex" / "selfex-main"
+SELFEX_LEGACY_DIR = Path("/opt/selfex")
+SELFEX_UPSTREAM = f"http://127.0.0.1:{SELFEX_PORT}"
+SELFEX_PREFIX = "/selfex"
+
+
 @app.get("/api/selfex/status")
 async def selfex_status():
-    """Check if selfEx is installed and return its URL."""
+    """インストール状態と、同一オリジンでの表示 URL を返す。"""
     svc = await run_cmd("systemctl is-enabled selfex 2>/dev/null", timeout=5)
-    dir_check = await run_cmd("test -d /opt/selfex", timeout=5)
-    installed = svc["returncode"] == 0 or dir_check["returncode"] == 0
-
-    url = None
+    checks = await asyncio.gather(*[
+        run_cmd(f"test -d {shlex.quote(str(path))}", timeout=5)
+        for path in (SELFEX_DIR, SELFEX_LEGACY_DIR)
+    ])
+    installed = svc["returncode"] == 0 or any(r["returncode"] == 0 for r in checks)
+    active = False
     if installed:
-        ts = await run_cmd("tailscale status --json 2>/dev/null", timeout=5)
-        try:
-            data = json.loads(ts["stdout"])
-            dns = data.get("Self", {}).get("DNSName", "")
-            if dns:
-                hostname = dns.rstrip(".")
-                url = f"https://{hostname}:3362/"
-        except (json.JSONDecodeError, KeyError):
-            pass
+        state = await run_cmd("systemctl is-active selfex 2>/dev/null", timeout=5)
+        active = state["returncode"] == 0
+    return {
+        "installed": installed,
+        "active": active,
+        "url": f"{SELFEX_PREFIX}/" if installed else None,
+    }
 
-    return {"installed": installed, "url": url}
+
+@app.get(SELFEX_PREFIX)
+async def selfex_root_redirect():
+    return RedirectResponse(url=f"{SELFEX_PREFIX}/")
+
+
+@app.api_route(
+    SELFEX_PREFIX + "/{asset_path:path}",
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"],
+)
+async def selfex_proxy(request: Request, asset_path: str):
+    """selfEx を cachy-UI と同一オリジン・同一ポートで中継する。"""
+    target = f"{SELFEX_UPSTREAM}/{asset_path}"
+    if request.url.query:
+        target += "?" + request.url.query
+    body = await request.body()
+    headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
+    }
+    headers["Accept-Encoding"] = "identity"
+    upstream = urllib.request.Request(
+        target, data=body if body else None, headers=headers, method=request.method
+    )
+    try:
+        resp = await asyncio.to_thread(
+            lambda: _SELFCODE_OPENER.open(upstream, timeout=30)
+        )
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        resp_headers = dict(exc.headers.items())
+        content_type = _response_header(resp_headers, "Content-Type")
+        raw = _rewrite_selfex_body(content_type, raw)
+        excluded = {
+            "content-length", "transfer-encoding", "connection",
+            "content-encoding", "etag", "content-type", "location",
+        }
+        out_headers = {
+            k: v for k, v in resp_headers.items() if k.lower() not in excluded
+        }
+        out_headers["Cache-Control"] = "no-store"
+        return Response(
+            content=raw,
+            status_code=exc.code,
+            headers=out_headers,
+            media_type=content_type or None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"selfEx に接続できません: {exc}")
+
+    resp_headers = dict(resp.headers.items())
+    content_type = _response_header(resp_headers, "Content-Type")
+    raw = resp.read()
+    resp.close()
+    raw = _rewrite_selfex_body(content_type, raw)
+    excluded = {
+        "content-length", "transfer-encoding", "connection",
+        "content-encoding", "etag", "content-type", "location",
+    }
+    out_headers = {
+        k: v for k, v in resp_headers.items() if k.lower() not in excluded
+    }
+    out_headers["Cache-Control"] = "no-store"
+    return Response(
+        content=raw,
+        status_code=resp.status,
+        headers=out_headers,
+        media_type=content_type or None,
+    )
+
+
+@app.websocket(SELFEX_PREFIX + "/ws/{ws_path:path}")
+async def selfex_websocket(websocket: WebSocket, ws_path: str):
+    """selfEx のターミナル WebSocket を同一オリジンで双方向中継する。"""
+    await websocket.accept()
+    uri = f"ws://127.0.0.1:{SELFEX_PORT}/ws/{ws_path}"
+    if websocket.url.query:
+        uri += "?" + websocket.url.query
+    cookie = websocket.headers.get("cookie")
+    extra_headers = {"Cookie": cookie} if cookie else None
+    try:
+        async with websockets.connect(
+            uri, max_size=None, open_timeout=10, additional_headers=extra_headers
+        ) as upstream:
+            async def browser_to_upstream():
+                while True:
+                    message = await websocket.receive()
+                    if message["type"] == "websocket.disconnect":
+                        break
+                    data = message.get("bytes")
+                    if data is not None:
+                        await upstream.send(data)
+                    elif message.get("text") is not None:
+                        await upstream.send(message["text"])
+
+            async def upstream_to_browser():
+                async for message in upstream:
+                    if isinstance(message, bytes):
+                        await websocket.send_bytes(message)
+                    else:
+                        await websocket.send_text(message)
+
+            tasks = [
+                asyncio.create_task(browser_to_upstream()),
+                asyncio.create_task(upstream_to_browser()),
+            ]
+            done, pending = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+            for task in done:
+                if not task.cancelled() and task.exception():
+                    raise task.exception()
+    except Exception as exc:
+        logging.warning("selfEx WebSocket relay: %s", exc)
+    finally:
+        try:
+            await websocket.close()
+        except Exception:
+            pass
 
 
 
@@ -1917,6 +2051,29 @@ def _rewrite_diskmanager_body(content_type: str, raw: bytes) -> bytes:
     )
     text = _DISKMANAGER_URL_RE.sub(
         lambda m: f"{m.group(1)}{DISKMANAGER_PREFIX}/{m.group(2)}", text
+    )
+    return text.encode("utf-8") if text != original else raw
+
+
+# selfEx は '/api/...' を fetch する。ファイルパス ('/mnt/...' など) は書き換えない。
+_SELFEX_URL_RE = re.compile(r'(["\'`])/(api(?:/[^"\'`]*)?)')
+
+
+def _rewrite_selfex_body(content_type: str, raw: bytes) -> bytes:
+    if not any(t in content_type for t in ("text/html", "javascript", "text/css")):
+        return raw
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw
+    original = text
+    # ターミナルの WebSocket URL は location.host を使って組み立てられる
+    text = text.replace(
+        "location.host}/ws/terminal?", f"location.host}}{SELFEX_PREFIX}/ws/terminal?"
+    )
+    text = text.replace('"/favicon.svg"', f'"{SELFEX_PREFIX}/favicon.svg"')
+    text = _SELFEX_URL_RE.sub(
+        lambda m: f"{m.group(1)}{SELFEX_PREFIX}/{m.group(2)}", text
     )
     return text.encode("utf-8") if text != original else raw
 

@@ -386,7 +386,7 @@ fi
 
 # --- 同梱アプリ (selfcode / Disk Manager) のソースをインストール先へ反映 ---
 # cachy-UI を更新した際に同梱版も最新版になるようにする。未インストールならスキップ。
-for bundled_app in selfcode diskmanager; do
+for bundled_app in selfcode diskmanager selfex; do
   sync_script="$APP_DIR/sync-${bundled_app}.sh"
   if [[ -f "$sync_script" ]]; then
     log "Syncing bundled ${bundled_app} source..."

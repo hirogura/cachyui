@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>cachy-UI</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/style.css?v=15">
+  <link rel="stylesheet" href="/static/style.css?v=16">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css">
   <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
@@ -58,7 +58,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
         <span>Limine編集</span>
       </li>
-      <li data-tab="selfex" onclick="openSelfex()">
+      <li data-tab="selfex">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/><line x1="7" y1="10" x2="17" y2="10"/></svg>
         <span>selfEx</span>
       </li>
@@ -338,6 +338,31 @@
       </div>
       <div id="diskmanager-status" class="status-msg"></div>
       <div id="diskmanager-container">
+        <p class="muted">読み込み中<span class="spinner"></span></p>
+      </div>
+    </section>
+
+    <!-- selfEx (この PC 専用 / cachy-UI と同一ポートで内蔵) -->
+    <section id="tab-selfex" class="tab-content">
+      <div class="terminal-header">
+        <h1>selfEx<span class="muted" style="font-size:0.8rem;margin-left:0.75rem;font-weight:400;">このPC専用 / 公開ポート追加なし</span></h1>
+        <div class="btn-group">
+          <button class="btn btn-secondary" onclick="loadSelfexPage()" title="インストール状態を再確認します">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>
+            更新
+          </button>
+          <button class="btn btn-secondary" onclick="updateSelfex()" title="このリポジトリの同梱ソースをインストール先へ反映します">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M4 20h16"/></svg>
+            アップデート
+          </button>
+          <button class="btn btn-secondary" onclick="window.open('/selfex/', '_blank')" title="別タブで開きます">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+            別タブで開く
+          </button>
+        </div>
+      </div>
+      <div id="selfex-status" class="status-msg"></div>
+      <div id="selfex-container">
         <p class="muted">読み込み中<span class="spinner"></span></p>
       </div>
     </section>
@@ -911,6 +936,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=62"></script>
+  <script src="/static/app.js?v=63"></script>
 </body>
 </html>

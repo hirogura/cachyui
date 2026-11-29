@@ -33,7 +33,8 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 | Wi-Fi管理 | 周囲のWi-Fiスキャン・接続・切断・保存済み接続の削除・Wi-FiラジオのON/OFF |
 | ディスク | ディスク・パーティション情報の表示専用ページ。パーティションの作成・削除・マウント・LVM操作は「Disk Manager」で実施 |
 | Limine編集 | Limineエントリー一覧・削除、ISOブートエントリー追加 (cachy-isoboot 方式)、/iso 状態表示・create-isopart 誘導、CachyOS ISO (エディション選択)・汎用ISOダウンロード（/isoへwget保存、進捗表示・キャンセル対応）、default_entry・表示時間(timeout) 設定 |
-| selfEx / Easy LXD / VM Manager | 連携アプリの導入状態確認と起動。未インストールの場合は確認ダイアログ表示後にターミナルでインストール、インストール済みならサイトを新しいタブで開く |
+| Easy LXD / VM Manager | 連携アプリの導入状態確認と起動。未インストールの場合は確認ダイアログ表示後にターミナルでインストール、インストール済みならサイトを新しいタブで開く |
+| selfEx | cachy-UI に同梱したソースからオンデマンド導入。右ペインの専用ページで操作し、未導入なら「インストール」ボタンでターミナルにコマンドを送信。導入後は cachy-UI と同じポートの `/selfex/` プロキシ経由で埋め込み表示 (別ポートの公開なし、WebSocket ターミナルも同一オリジンで中継) |
 | Disk Manager | cachy-UI に同梱したソースからオンデマンド導入。右ペインの専用ページの「インストール」ボタンでターミナルにコマンドを送信し、進捗・エラーをその場で確認できる。導入後は cachy-UI と同じポートの `/diskmanager/` プロキシ経由で右ペインに埋め込み表示 (別ポートの公開なし、ログストリームも同一オリジンで中継) |
 | selfcode | cachy-UI に同梱したソースからオンデマンド導入。右ペインの専用ページの「インストール」ボタンでターミナルにコマンドを送信し、進捗・エラーをその場で確認できる。導入後は cachy-UI と同じポートの `/selfcode/` プロキシ経由で右ペインに埋め込み表示 (別ポートの公開なし) |
 | リモートデスクトップ | [SelfRDP](https://github.com/hirogura/selfrdp.git) の IronRDP WASM クライアントを内蔵。この PC (127.0.0.1:3389) 専用で、ユーザー名・任意パスワード・解像度を指定して接続。表示は「縮小して全体表示」(既定) / 「ウィンドウに合わせる」 / 「原寸大」から選択。方式は自動判定、描画は軽量化固定。接続中は半角/全角・変換・無変換・Ctrl+Alt+Del・Win・Alt+Tab の特殊キーを送信可能。未導入時はターミナルでインストール |
@@ -77,7 +78,7 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 
 ### 連携アプリ
 
-- [selfEx](https://github.com/hirogura/selfex.git) — `/opt/selfex`, `:3362`
+- [selfEx](https://github.com/hirogura/selfex.git) — `~/workspace/selfex/selfex-main`, `:3362`。ソースは `cachyui-main/selfex/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。`server.js` はインストール時に生成されるため同期対象外。cachy-UI からのアクセスは `:3362` を公開せず `/selfex/` プロキシ経由。旧 `/opt/selfex` もインストール済みとして扱う
 - [Disk Manager](https://github.com/hirogura/diskmanager.git) — `~/workspace/diskmanager/diskmanager-main`, `:3361` (ディスク・パーティション操作)。ソースは `cachyui-main/diskmanager/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。cachy-UI からのアクセスは `:3361` を公開せず `/diskmanager/` プロキシ経由。旧 `/opt/diskmanager` もインストール済みとして扱う
 - [selfcode (Ubuntu/CachyOS共通)](https://github.com/hirogura/selfcode.git) — `~/workspace/selfcode/selfcode-main`, `:3339`。ソースは `cachyui-main/selfcode/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用 (`npm install` は導入時のみ実行)。cachy-UI からのアクセスは `:3339` を公開せず `/selfcode/` プロキシ経由。旧 `/opt/lxd-data/selfcode` もインストール済みとして扱う
 - [Easy LXD (Ubuntu/CachyOS共通)](https://github.com/hirogura/easylxd.git) — `/opt/easy-lxd`, `:3329`
@@ -217,10 +218,10 @@ sudo systemctl stop cachyui
     ├── WebSocket (ターミナル)
     ├── リモートデスクトップ (SelfRDP 内蔵: WASM 配信 / Gateway WebSocket 中継、公開ポートなし)
     ├── selfcode (同梱ソースからオンデマンド導入: /selfcode/ HTTP/WebSocket 中継、公開ポートなし)
-    └── Disk Manager (同梱ソースからオンデマンド導入: /diskmanager/ HTTP/SSE 中継、公開ポートなし)
+    ├── Disk Manager (同梱ソースからオンデマンド導入: /diskmanager/ HTTP/SSE 中継、公開ポートなし)
+    └── selfEx (同梱ソースからオンデマンド導入: /selfex/ HTTP/WebSocket 中継、公開ポートなし)
 
 [連携アプリ (別サービス・Tailscale Serve 経由)]
-    ├── selfEx       :3362  /opt/selfex
     ├── Easy LXD     :3329  /opt/easy-lxd
     ├── VM Manager   :8090  /opt/vm-manage
     └── Ventoy-UI    :3363  /opt/ventoy-ui

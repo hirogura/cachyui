@@ -28,10 +28,10 @@ const TERM_SESSION_KEY = 'cachyui_terminal_session';
 const TERM_SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 // --- Tab Navigation ---
-// 外部ツールタブ (selfEx/EasyLXD/VM Manager) は別ページを開くだけで
+// 外部ツールタブ (EasyLXD/VM Manager) は別ページを開くだけで
 // 対応する tab-xxx セクションが存在しないため、汎用リスナー・switchTabから除外する。
-// selfcode / Disk Manager は cachy-UI と同一オリジンで右ペインに埋め込むため除外しない。
-const EXTERNAL_TABS = new Set(['selfex', 'easylxd', 'vmmanager']);
+// selfcode / Disk Manager / selfEx は cachy-UI と同一オリジンで右ペインに埋め込むため除外しない。
+const EXTERNAL_TABS = new Set(['easylxd', 'vmmanager']);
 document.querySelectorAll('.nav-links li').forEach(li => {
   li.addEventListener('click', () => {
     if (EXTERNAL_TABS.has(li.dataset.tab)) return;
@@ -57,11 +57,12 @@ function switchTab(tab) {
   currentTab = tab;
   document.querySelectorAll('.nav-links li').forEach(l => l.classList.toggle('active', l.dataset.tab === tab));
   document.querySelectorAll('.tab-content').forEach(t => t.classList.toggle('active', t.id === `tab-${tab}`));
-  // 埋め込みアプリ (selfcode / Disk Manager) のときだけ幅の上限を外し、右ペインいっぱいを使う
+  // 埋め込みアプリ (selfcode / Disk Manager / selfEx) のときだけ幅の上限を外す
   const contentEl = document.querySelector('.content');
   if (contentEl) {
     contentEl.classList.toggle(
-      'embedded-app-active', tab === 'selfcode' || tab === 'diskmanager'
+      'embedded-app-active',
+      tab === 'selfcode' || tab === 'diskmanager' || tab === 'selfex'
     );
   }
 
@@ -94,6 +95,8 @@ function switchTab(tab) {
     loadSelfcodePage();
   } else if (tab === 'diskmanager') {
     loadDiskManagerPage();
+  } else if (tab === 'selfex') {
+    loadSelfexPage();
   } else if (tab === 'fleet') {
     loadFleetPage();
   }
@@ -1892,32 +1895,79 @@ function showStatus(msg, type) {
 }
 
 // --- selfEx ---
-async function openSelfex() {
+// --- selfEx (右ペイン内蔵 / 同一オリジン・同一ポート) ---
+// HTTP / WebSocket (ターミナル) は cachy-UI が /selfex/ 配下で中継するため、
+// 別のポートや Tailscale serve の追加設定なしでそのまま利用できる。
+function showSelfexStatus(msg, type) {
+  const el = document.getElementById('selfex-status');
+  if (!el) return;
+  el.className = type ? `status-msg show ${type}` : 'status-msg';
+  el.textContent = msg || '';
+}
+
+async function loadSelfexPage() {
+  const container = document.getElementById('selfex-container');
+  if (!container) return;
+  container.innerHTML = '<p class="muted">読み込み中<span class="spinner"></span></p>';
+  showSelfexStatus('', '');
   try {
     const resp = await fetch('/api/selfex/status');
-    const data = await resp.json();
-
-    if (data.installed && data.url) {
-      window.open(data.url, '_blank');
-    } else if (data.installed) {
-      switchTab('terminal');
-      showStatus('selfExはインストール済みです。URLを取得できませんでした。', 'info');
-    } else {
-      if (!confirm('selfExはまだインストールされていません。\nインストールしますか？')) return;
-      switchTab('terminal');
-      showStatus('selfExをインストール中... ターミナルで進捗を確認できます。', 'info');
-      setTimeout(() => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          const installCmd = 'sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/hirogura/selfex/main/install-selfex1.sh)"\n';
-          ws.send(JSON.stringify({ type: 'input', data: installCmd }));
-        } else {
-          showStatus('ターミナルに接続できません', 'error');
-        }
-      }, 500);
-    }
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderSelfex(data);
   } catch (e) {
-    showStatus(`selfEx確認エラー: ${e.message}`, 'error');
+    container.innerHTML = `<p class="muted">状態取得に失敗しました: ${escapeHtml(e.message)}</p>`;
   }
+}
+
+function renderSelfex(data) {
+  const container = document.getElementById('selfex-container');
+  if (!container) return;
+
+  if (!data.installed) {
+    container.innerHTML = `
+      <div class="stat-card" style="margin-bottom:1rem;">
+        <div style="display:flex;align-items:center;gap:0.5rem;">
+          <span style="font-weight:600;">selfEx は未インストールです</span>
+          <span class="badge badge-warn">未導入</span>
+        </div>
+        <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
+          selfEx (ブラウザ上のファイルマネージャ + ターミナル) をこの PC に導入します。
+          同梱ソースからインストールし、Tailscale の公開ポートは増やしません。
+          インストールはターミナルで実行されるため、進捗やエラーを確認できます。
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-primary" onclick="installSelfex()">インストール</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  if (!data.active) {
+    showSelfexStatus('selfEx サービスが停止しています。起動後に再度お試しください。', 'error');
+  }
+  container.innerHTML = '<iframe src="/selfex/" class="selfcode-frame" title="selfEx"></iframe>';
+}
+
+function installSelfex() {
+  if (!confirm('selfEx をインストールしますか？\n\n'
+      + '・この cachy-UI に同梱されたソースから導入します\n'
+      + '・公開ポートは追加せず、cachy-UI と同じポートで利用します\n'
+      + '・処理はターミナルで実行されるため、進捗やエラーをその場で確認できます\n'
+      + '・完了後に selfEx タブの「更新」を押してください')) return;
+  const cmd = 'sudo env '
+      + 'SELFEX_LOCAL_SRC="$HOME/workspace/cachyui/cachyui-main/selfex" '
+      + 'SELFEX_SKIP_SERVE=1 '
+      + 'bash "$HOME/workspace/cachyui/cachyui-main/selfex/install-selfex1.sh"';
+  sendToTerminal(cmd, 'selfEx のインストールをターミナルで実行します。エラーが出た場合はその場で対応してください。');
+}
+
+function updateSelfex() {
+  if (!confirm('このリポジトリに同梱された selfEx ソースをインストール先へ反映しますか？\n\n'
+      + '・server.js (起動時に生成) / node_modules は保持されます\n'
+      + '・反映後に selfex サービスを再起動します')) return;
+  const cmd = 'sudo bash "$HOME/workspace/cachyui/cachyui-main/sync-selfex.sh"';
+  sendToTerminal(cmd, 'selfEx のソースを反映します。完了後に selfEx タブの「更新」を押してください。');
 }
 
 // --- selfcode (右ペイン内蔵 / 同一オリジン・同一ポート) ---
