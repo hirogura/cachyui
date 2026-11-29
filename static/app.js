@@ -1917,7 +1917,7 @@ async function openSelfex() {
 // --- selfcode (右ペイン内蔵 / 同一オリジン・同一ポート) ---
 // selfcode の HTTP/WS は cachy-UI が /selfcode/ 配下で中継するため、
 // 別のポートや Tailscale serve の追加設定なしでそのまま利用できる。
-let selfcodePollTimer = null;
+// インストールはターミナルで実行する (進捗・エラーをその場で確認できるようにするため)。
 
 function showSelfcodeStatus(msg, type) {
   const el = document.getElementById('selfcode-status');
@@ -1945,20 +1945,6 @@ function renderSelfcode(data) {
   const container = document.getElementById('selfcode-container');
   if (!container) return;
 
-  if (data.installing) {
-    container.innerHTML = `
-      <div class="stat-card" style="margin-bottom:1rem;">
-        <div style="font-weight:600;">selfcode をインストール中です<span class="spinner"></span></div>
-        <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
-          完了すると自動的にエディタを表示します。数分かかる場合があります。
-        </div>
-      </div>`;
-    showSelfcodeStatus('インストール中...', 'info');
-    clearTimeout(selfcodePollTimer);
-    selfcodePollTimer = setTimeout(() => loadSelfcodePage(), 3000);
-    return;
-  }
-
   if (!data.installed) {
     container.innerHTML = `
       <div class="stat-card" style="margin-bottom:1rem;">
@@ -1969,6 +1955,7 @@ function renderSelfcode(data) {
         <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
           selfcode (セルフホスト型コードエディタ + opencode 連携) をこの PC に導入します。
           Tailscale の公開ポートは増やさず、cachy-UI と同じポート経由で利用します。
+          インストールはターミナルで実行されるため、進捗やエラーを確認できます。
         </div>
         <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
           <button class="btn btn-primary" onclick="installSelfcode()">インストール</button>
@@ -1983,23 +1970,16 @@ function renderSelfcode(data) {
   container.innerHTML = '<iframe src="/selfcode/" class="selfcode-frame" title="selfcode"></iframe>';
 }
 
-async function installSelfcode() {
+function installSelfcode() {
   if (!confirm('selfcode をインストールしますか？\n\n'
       + '・この cachy-UI に同梱されたソースから node サービスとして登録します\n'
       + '・公開ポートは追加せず、cachy-UI と同じポートで利用します\n'
-      + '・処理には数分かかる場合があります')) return;
-  try {
-    const resp = await fetch('/api/selfcode/install', { method: 'POST' });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || !data.success) {
-      throw new Error(data.detail || data.message || `HTTP ${resp.status}`);
-    }
-    showSelfcodeStatus('インストールを開始しました。完了までお待ちください。', 'info');
-    clearTimeout(selfcodePollTimer);
-    selfcodePollTimer = setTimeout(() => loadSelfcodePage(), 3000);
-  } catch (e) {
-    showSelfcodeStatus(`インストール開始に失敗しました: ${e.message}`, 'error');
-  }
+      + '・処理はターミナルで実行されるため、進捗やエラーをその場で確認できます\n'
+      + '・完了後に selfcode タブの「更新」を押してください')) return;
+  const cmd = 'SELFCODE_LOCAL_SRC="$HOME/workspace/cachyui/cachyui-main/selfcode" '
+      + 'SELFCODE_SKIP_SERVE=1 '
+      + 'bash "$HOME/workspace/cachyui/cachyui-main/selfcode/install-selfcode.sh"';
+  sendToTerminal(cmd, 'selfcode のインストールをターミナルで実行します。エラーが出た場合はその場で対応してください。');
 }
 
 // --- Easy LXD ---

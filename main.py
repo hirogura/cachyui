@@ -1821,8 +1821,7 @@ SELFCODE_DIR = Path(get_primary_user()[1]) / "workspace" / "selfcode" / "selfcod
 SELFCODE_LEGACY_DIR = Path("/opt/lxd-data/selfcode")
 SELFCODE_UPSTREAM = f"http://127.0.0.1:{SELFCODE_PORT}"
 SELFCODE_PREFIX = "/selfcode"
-_selfcode_install_task: asyncio.Task | None = None
-_selfcode_install_log = ""
+# インストールはターミナルから同梱スクリプトを実行する (進捗・エラーを確認できるようにするため)
 
 
 class _SelfcodeNoRedirect(urllib.request.HTTPRedirectHandler):
@@ -1880,46 +1879,11 @@ async def selfcode_status():
     if installed:
         state = await run_cmd("systemctl is-active selfcode 2>/dev/null", timeout=5)
         active = state["returncode"] == 0
-    installing = _selfcode_install_task is not None and not _selfcode_install_task.done()
     return {
         "installed": installed,
         "active": active,
         "url": f"{SELFCODE_PREFIX}/" if installed else None,
-        "installing": installing,
-        "log_tail": _selfcode_install_log[-1500:],
     }
-
-
-@app.post("/api/selfcode/install")
-async def selfcode_install():
-    """cachy-UI 同梱の selfcode ソースからバックグラウンドで導入する。
-
-    ソースはリポジトリ内 (selfcode/) に同梱しており、外部リポジトリへ取得に行かない。
-    npm の依存導入と node-pty のビルドは重いため、インストール時にのみ実行する。
-    """
-    global _selfcode_install_task, _selfcode_install_log
-    if _selfcode_install_task is not None and not _selfcode_install_task.done():
-        return {"success": False, "message": "selfcode のインストールは既に実行中です"}
-    src = Path(__file__).parent / "selfcode"
-    script = src / "install-selfcode.sh"
-    if not script.is_file():
-        raise HTTPException(status_code=500, detail="同梱の selfcode インストーラが見つかりません")
-    # 別ポート (3339) は公開せず、cachy-UI の /selfcode/ プロキシ経由だけで使う
-    cmd = (
-        f"SELFCODE_LOCAL_SRC={shlex.quote(str(src))} "
-        f"SELFCODE_SKIP_SERVE=1 "
-        f"bash {shlex.quote(str(script))}"
-    )
-
-    async def _run_install():
-        global _selfcode_install_log
-        result = await run_cmd(cmd, timeout=1800)
-        _selfcode_install_log = (
-            (result.get("stdout") or "") + "\n" + (result.get("stderr") or "")
-        ).strip()
-
-    _selfcode_install_task = asyncio.create_task(_run_install())
-    return {"success": True, "message": "インストールを開始しました"}
 
 
 @app.get(SELFCODE_PREFIX)
