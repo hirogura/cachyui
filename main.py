@@ -1972,6 +1972,16 @@ DISKMANAGER_LEGACY_DIR = Path("/opt/diskmanager")
 DISKMANAGER_UPSTREAM = f"http://127.0.0.1:{DISKMANAGER_PORT}"
 DISKMANAGER_PREFIX = "/diskmanager"
 
+# --- VM Manager: 別ポートを公開せず cachy-UI と同一オリジンで右ペインに埋め込む ---
+VMMANAGER_PORT = int(os.environ.get("VMMANAGER_PORT", "8090"))
+VMMANAGER_WEBSOCKIFY_PORT = int(os.environ.get("VMMANAGER_WEBSOCKIFY_PORT", "6080"))
+VMMANAGER_DIR = (
+    Path(get_primary_user()[1]) / "workspace" / "vmmanager" / "vmmanager-main"
+)
+VMMANAGER_LEGACY_DIR = Path("/opt/vm-manage")
+VMMANAGER_UPSTREAM = f"http://127.0.0.1:{VMMANAGER_PORT}"
+VMMANAGER_PREFIX = "/vmmanager"
+
 
 class _SelfcodeNoRedirect(urllib.request.HTTPRedirectHandler):
     """アップストリームのリダイレクトはそのままクライアントへ渡す。"""
@@ -2075,6 +2085,49 @@ def _rewrite_selfex_body(content_type: str, raw: bytes) -> bytes:
     text = _SELFEX_URL_RE.sub(
         lambda m: f"{m.group(1)}{SELFEX_PREFIX}/{m.group(2)}", text
     )
+    return text.encode("utf-8") if text != original else raw
+
+
+# VM Manager は Flask の url_for で /static/... を生成するほか、
+# /api/, /vm/, /tools/, /novnc/ の絶対パスを使う。ファイルパスは書き換えない。
+_VMMANAGER_URL_RE = re.compile(
+    r'(["\'`])/(api/|static/|vm/|tools/|novnc/)[^"\'`]*'
+)
+_VMMANAGER_WS_URL_RE = re.compile(
+    r'(wss?://[^"\'`/]+)/(websockify)'
+)
+
+
+def _rewrite_vmmanager_body(content_type: str, raw: bytes) -> bytes:
+    if not any(
+        t in content_type
+        for t in ("text/html", "javascript", "text/css", "application/json")
+    ):
+        return raw
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw
+    original = text
+    # WebSocket URL は location.host を使って組み立てられるため個別に対応する
+    text = text.replace(
+        "location.host}/ws/ssh/", f"location.host}}{VMMANAGER_PREFIX}/ws/ssh/"
+    )
+    text = _VMMANAGER_WS_URL_RE.sub(
+        lambda m: f"{m.group(1)}{VMMANAGER_PREFIX}/{m.group(2)}", text
+    )
+    # JSON 応答の ws_url も書き換える (ファイルパスは対象にしない)
+    if "application/json" in content_type:
+        text = re.sub(
+            r'("ws_url"\s*:\s*"wss?://[^"\/]+)/websockify',
+            lambda m: f'{m.group(1)}{VMMANAGER_PREFIX}/websockify',
+            text,
+        )
+    else:
+        text = _VMMANAGER_URL_RE.sub(
+            lambda m: f"{m.group(1)}{VMMANAGER_PREFIX}/{m.group(2)}{m.group(0).split('/', 2)[2]}",
+            text,
+        )
     return text.encode("utf-8") if text != original else raw
 
 
@@ -2233,24 +2286,142 @@ async def easylxd_status():
 
 @app.get("/api/vmmanager/status")
 async def vmmanager_status():
-    """Check if VM Manager is installed and return its URL."""
+    """インストール状態と、同一オリジンでの表示 URL を返す。"""
     svc = await run_cmd("systemctl is-enabled vm-manage 2>/dev/null", timeout=5)
-    dir_check = await run_cmd("test -d /opt/vm-manage", timeout=5)
-    installed = svc["returncode"] == 0 or dir_check["returncode"] == 0
-
-    url = None
+    checks = await asyncio.gather(*[
+        run_cmd(f"test -d {shlex.quote(str(path))}", timeout=5)
+        for path in (VMMANAGER_DIR, VMMANAGER_LEGACY_DIR)
+    ])
+    installed = svc["returncode"] == 0 or any(r["returncode"] == 0 for r in checks)
+    active = False
     if installed:
-        ts = await run_cmd("tailscale status --json 2>/dev/null", timeout=5)
+        state = await run_cmd("systemctl is-active vm-manage 2>/dev/null", timeout=5)
+        active = state["returncode"] == 0
+    return {
+        "installed": installed,
+        "active": active,
+        "url": f"{VMMANAGER_PREFIX}/" if installed else None,
+    }
+
+
+@app.get(VMMANAGER_PREFIX)
+async def vmmanager_root_redirect():
+    return RedirectResponse(url=f"{VMMANAGER_PREFIX}/")
+
+
+@app.api_route(
+    VMMANAGER_PREFIX + "/{asset_path:path}",
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"],
+)
+async def vmmanager_proxy(request: Request, asset_path: str):
+    """VM Manager を cachy-UI と同一オリジン・同一ポートで中継する。"""
+    target = f"{VMMANAGER_UPSTREAM}/{asset_path}"
+    if request.url.query:
+        target += "?" + request.url.query
+    body = await request.body()
+    headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
+    }
+    headers["Accept-Encoding"] = "identity"
+    upstream = urllib.request.Request(
+        target, data=body if body else None, headers=headers, method=request.method
+    )
+    excluded = {
+        "content-length", "transfer-encoding", "connection",
+        "content-encoding", "etag", "content-type", "location",
+    }
+    try:
+        resp = await asyncio.to_thread(
+            lambda: _SELFCODE_OPENER.open(upstream, timeout=30)
+        )
+        status, raw, resp_headers = (
+            resp.status, resp.read(), dict(resp.headers.items())
+        )
+        resp.close()
+    except urllib.error.HTTPError as exc:
+        status, raw, resp_headers = (
+            exc.code, exc.read(), dict(exc.headers.items())
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"VM Manager に接続できません: {exc}")
+
+    content_type = _response_header(resp_headers, "Content-Type")
+    raw = _rewrite_vmmanager_body(content_type, raw)
+    out_headers = {
+        k: v for k, v in resp_headers.items() if k.lower() not in excluded
+    }
+    out_headers["Cache-Control"] = "no-store"
+    return Response(
+        content=raw, status_code=status, headers=out_headers,
+        media_type=content_type or None,
+    )
+
+
+async def _vmmanager_ws_relay(websocket: WebSocket, uri: str):
+    await websocket.accept()
+    cookie = websocket.headers.get("cookie")
+    extra_headers = {"Cookie": cookie} if cookie else None
+    try:
+        async with websockets.connect(
+            uri, max_size=None, open_timeout=10, additional_headers=extra_headers
+        ) as upstream:
+            async def browser_to_upstream():
+                while True:
+                    message = await websocket.receive()
+                    if message["type"] == "websocket.disconnect":
+                        break
+                    data = message.get("bytes")
+                    if data is not None:
+                        await upstream.send(data)
+                    elif message.get("text") is not None:
+                        await upstream.send(message["text"])
+
+            async def upstream_to_browser():
+                async for message in upstream:
+                    if isinstance(message, bytes):
+                        await websocket.send_bytes(message)
+                    else:
+                        await websocket.send_text(message)
+
+            tasks = [
+                asyncio.create_task(browser_to_upstream()),
+                asyncio.create_task(upstream_to_browser()),
+            ]
+            done, pending = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+            for task in done:
+                if not task.cancelled() and task.exception():
+                    raise task.exception()
+    except Exception as exc:
+        logging.warning("VM Manager WebSocket relay: %s", exc)
+    finally:
         try:
-            data = json.loads(ts["stdout"])
-            dns = data.get("Self", {}).get("DNSName", "")
-            if dns:
-                hostname = dns.rstrip(".")
-                url = f"https://{hostname}:8090/"
-        except (json.JSONDecodeError, KeyError):
+            await websocket.close()
+        except Exception:
             pass
 
-    return {"installed": installed, "url": url}
+
+@app.websocket(VMMANAGER_PREFIX + "/ws/{ws_path:path}")
+async def vmmanager_ws(websocket: WebSocket, ws_path: str):
+    """SSH ターミナルなどの WebSocket を中継する。"""
+    uri = f"ws://127.0.0.1:{VMMANAGER_PORT}/ws/{ws_path}"
+    if websocket.url.query:
+        uri += "?" + websocket.url.query
+    await _vmmanager_ws_relay(websocket, uri)
+
+
+@app.websocket(VMMANAGER_PREFIX + "/websockify")
+async def vmmanager_websockify(websocket: WebSocket):
+    """noVNC の websockify (127.0.0.1:6080) を同一オリジンで中継する。"""
+    uri = f"ws://127.0.0.1:{VMMANAGER_WEBSOCKIFY_PORT}/"
+    if websocket.url.query:
+        uri += "?" + websocket.url.query
+    await _vmmanager_ws_relay(websocket, uri)
 
 
 @app.get("/api/diskmanager/status")

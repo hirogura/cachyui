@@ -28,10 +28,10 @@ const TERM_SESSION_KEY = 'cachyui_terminal_session';
 const TERM_SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 // --- Tab Navigation ---
-// 外部ツールタブ (EasyLXD/VM Manager) は別ページを開くだけで
+// 外部ツールタブ (EasyLXD) は別ページを開くだけで
 // 対応する tab-xxx セクションが存在しないため、汎用リスナー・switchTabから除外する。
-// selfcode / Disk Manager / selfEx は cachy-UI と同一オリジンで右ペインに埋め込むため除外しない。
-const EXTERNAL_TABS = new Set(['easylxd', 'vmmanager']);
+// selfcode / Disk Manager / selfEx / VM Manager は cachy-UI と同一オリジンで右ペインに埋め込むため除外しない。
+const EXTERNAL_TABS = new Set(['easylxd']);
 document.querySelectorAll('.nav-links li').forEach(li => {
   li.addEventListener('click', () => {
     if (EXTERNAL_TABS.has(li.dataset.tab)) return;
@@ -57,12 +57,12 @@ function switchTab(tab) {
   currentTab = tab;
   document.querySelectorAll('.nav-links li').forEach(l => l.classList.toggle('active', l.dataset.tab === tab));
   document.querySelectorAll('.tab-content').forEach(t => t.classList.toggle('active', t.id === `tab-${tab}`));
-  // 埋め込みアプリ (selfcode / Disk Manager / selfEx) のときだけ幅の上限を外す
+  // 埋め込みアプリ (selfcode / Disk Manager / selfEx / VM Manager) のときだけ幅の上限を外す
   const contentEl = document.querySelector('.content');
   if (contentEl) {
     contentEl.classList.toggle(
       'embedded-app-active',
-      tab === 'selfcode' || tab === 'diskmanager' || tab === 'selfex'
+      ['selfcode', 'diskmanager', 'selfex', 'vmmanager'].includes(tab)
     );
   }
 
@@ -97,6 +97,8 @@ function switchTab(tab) {
     loadDiskManagerPage();
   } else if (tab === 'selfex') {
     loadSelfexPage();
+  } else if (tab === 'vmmanager') {
+    loadVMManagerPage();
   } else if (tab === 'fleet') {
     loadFleetPage();
   }
@@ -2073,29 +2075,79 @@ async function openEasyLXD() {
 }
 
 // --- VM Manager ---
-async function openVMManager() {
+// --- VM Manager (右ペイン内蔵 / 同一オリジン・同一ポート) ---
+// HTTP / SSH WebSocket / noVNC (websockify) は /vmmanager/ 配下で中継するため、
+// 別のポートや Tailscale serve の追加設定なしでそのまま利用できる。
+function showVMManagerStatus(msg, type) {
+  const el = document.getElementById('vmmanager-status');
+  if (!el) return;
+  el.className = type ? `status-msg show ${type}` : 'status-msg';
+  el.textContent = msg || '';
+}
+
+async function loadVMManagerPage() {
+  const container = document.getElementById('vmmanager-container');
+  if (!container) return;
+  container.innerHTML = '<p class="muted">読み込み中<span class="spinner"></span></p>';
+  showVMManagerStatus('', '');
   try {
     const resp = await fetch('/api/vmmanager/status');
-    const data = await resp.json();
-
-    if (data.installed && data.url) {
-      window.open(data.url, '_blank');
-    } else {
-      if (!confirm('VM Managerはまだインストールされていません。\nインストールしますか？')) return;
-      switchTab('terminal');
-      showStatus('VM Managerをインストール中...', 'info');
-      setTimeout(() => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          const installCmd = 'curl -fsSL -o /tmp/install-vmmanager.sh https://raw.githubusercontent.com/hirogura/vmmanager/main/install-vmmanager.sh && chmod +x /tmp/install-vmmanager.sh && sudo /tmp/install-vmmanager.sh\n';
-          ws.send(JSON.stringify({ type: 'input', data: installCmd }));
-        } else {
-          showStatus('ターミナルに接続できません', 'error');
-        }
-      }, 500);
-    }
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderVMManager(data);
   } catch (e) {
-    showStatus(`VM Manager確認エラー: ${e.message}`, 'error');
+    container.innerHTML = `<p class="muted">状態取得に失敗しました: ${escapeHtml(e.message)}</p>`;
   }
+}
+
+function renderVMManager(data) {
+  const container = document.getElementById('vmmanager-container');
+  if (!container) return;
+
+  if (!data.installed) {
+    container.innerHTML = `
+      <div class="stat-card" style="margin-bottom:1rem;">
+        <div style="display:flex;align-items:center;gap:0.5rem;">
+          <span style="font-weight:600;">VM Manager は未インストールです</span>
+          <span class="badge badge-warn">未導入</span>
+        </div>
+        <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
+          VM Manager (libvirt の VM 管理 + noVNC コンソール + SSH ターミナル) をこの PC に導入します。
+          同梱ソース (noVNC 含む) からインストールし、Tailscale の公開ポートは増やしません。
+          インストールはターミナルで実行されるため、進捗やエラーを確認できます。
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-primary" onclick="installVMManager()">インストール</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  if (!data.active) {
+    showVMManagerStatus('VM Manager サービスが停止しています。起動後に再度お試しください。', 'error');
+  }
+  container.innerHTML = '<iframe src="/vmmanager/" class="selfcode-frame" title="VM Manager"></iframe>';
+}
+
+function installVMManager() {
+  if (!confirm('VM Manager をインストールしますか？\n\n'
+      + '・この cachy-UI に同梱されたソース (noVNC 含む) から導入します\n'
+      + '・公開ポートは追加せず、cachy-UI と同じポートで利用します\n'
+      + '・処理はターミナルで実行されるため、進捗やエラーをその場で確認できます\n'
+      + '・完了後に VM Manager タブの「更新」を押してください')) return;
+  const cmd = 'sudo env '
+      + 'VMMANAGER_LOCAL_SRC="$HOME/workspace/cachyui/cachyui-main/vmmanager" '
+      + 'VMMANAGER_SKIP_SERVE=1 '
+      + 'bash "$HOME/workspace/cachyui/cachyui-main/vmmanager/install-vmmanager.sh"';
+  sendToTerminal(cmd, 'VM Manager のインストールをターミナルで実行します。エラーが出た場合はその場で対応してください。');
+}
+
+function updateVMManager() {
+  if (!confirm('このリポジトリに同梱された VM Manager ソースをインストール先へ反映しますか？\n\n'
+      + '・venv / 生成された設定ファイルは保持されます\n'
+      + '・反映後に vm-manage サービスを再起動します')) return;
+  const cmd = 'sudo bash "$HOME/workspace/cachyui/cachyui-main/sync-vmmanager.sh"';
+  sendToTerminal(cmd, 'VM Manager のソースを反映します。完了後に VM Manager タブの「更新」を押してください。');
 }
 
 // --- リモートデスクトップ (SelfRDP 内蔵 / この PC 専用) ---
