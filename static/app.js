@@ -1988,6 +1988,14 @@ function installSelfcode() {
   sendToTerminal(cmd, 'selfcode のインストールをターミナルで実行します。エラーが出た場合はその場で対応してください。');
 }
 
+function updateSelfcode() {
+  if (!confirm('このリポジトリに同梱された selfcode ソースをインストール先へ反映しますか？\n\n'
+      + '・node_modules / 設定データは保持されます\n'
+      + '・反映後に selfcode サービスを再起動します')) return;
+  const cmd = 'sudo bash "$HOME/workspace/cachyui/cachyui-main/sync-selfcode.sh"';
+  sendToTerminal(cmd, 'selfcode のソースを反映します。完了後に selfcode タブの「更新」を押してください。');
+}
+
 // --- Easy LXD ---
 async function openEasyLXD() {
   try {
@@ -2540,6 +2548,14 @@ function installDiskManager() {
       + 'DISKMANAGER_SKIP_SERVE=1 '
       + 'bash "$HOME/workspace/cachyui/cachyui-main/diskmanager/install.sh"';
   sendToTerminal(cmd, 'Disk Manager のインストールをターミナルで実行します。エラーが出た場合はその場で対応してください。');
+}
+
+function updateDiskManager() {
+  if (!confirm('このリポジトリに同梱された Disk Manager ソースをインストール先へ反映しますか？\n\n'
+      + '・logs などの生成物は保持されます\n'
+      + '・反映後に diskmanager サービスを再起動します')) return;
+  const cmd = 'sudo bash "$HOME/workspace/cachyui/cachyui-main/sync-diskmanager.sh"';
+  sendToTerminal(cmd, 'Disk Manager のソースを反映します。完了後に Disk Manager タブの「更新」を押してください。');
 }
 
 // --- Backup / Restore ---

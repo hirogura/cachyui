@@ -79,10 +79,12 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 
 - [selfEx](https://github.com/hirogura/selfex.git) — `/opt/selfex`, `:3362`
 - [Disk Manager](https://github.com/hirogura/diskmanager.git) — `~/workspace/diskmanager/diskmanager-main`, `:3361` (ディスク・パーティション操作)。ソースは `cachyui-main/diskmanager/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。cachy-UI からのアクセスは `:3361` を公開せず `/diskmanager/` プロキシ経由。旧 `/opt/diskmanager` もインストール済みとして扱う
-- [selfcode (Ubuntu/CachyOS共通)](https://github.com/hirogura/selfcode.git) — `~/workspace/selfcode/selfcode-main`, `:3339`。ソースは `cachyui-main/selfcode/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用 (`npm install` は導入時のみ実行)。cachy-UI からのアクセスは `:3339` を公開せず `/selfcode/` プロキシ経由。旧 `/opt/lxd-data/selfcode` もインストール済みとして扱う |
+- [selfcode (Ubuntu/CachyOS共通)](https://github.com/hirogura/selfcode.git) — `~/workspace/selfcode/selfcode-main`, `:3339`。ソースは `cachyui-main/selfcode/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用 (`npm install` は導入時のみ実行)。cachy-UI からのアクセスは `:3339` を公開せず `/selfcode/` プロキシ経由。旧 `/opt/lxd-data/selfcode` もインストール済みとして扱う
 - [Easy LXD (Ubuntu/CachyOS共通)](https://github.com/hirogura/easylxd.git) — `/opt/easy-lxd`, `:3329`
 - [vmmanager (Ubuntu/CachyOS共通)](https://github.com/hirogura/vmmanager.git) — `/opt/vm-manage`, `:8090`
 - [Ventoy-UI](https://github.com/hirogura/ventoy-ui.git) — `/opt/ventoy-ui`, `:3363` (「アプリ/設定」から導入)
+
+selfcode / Disk Manager のソースをこのリポジトリ側で修正した場合は、それぞれのタブの「アップデート」ボタンで同梱ソースをインストール先へ反映できます (`sync-selfcode.sh` / `sync-diskmanager.sh` をターミナル実行)。`node_modules` / `logs` / 設定データは保持され、ソース上書き後にサービスが再起動します。外部リポジトリへの取得は行いません。
 
 ### リモートデスクトップ (SelfRDP 内蔵) について
 
