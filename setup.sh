@@ -58,6 +58,18 @@ warn() { echo -e "${YELLOW}[!]${NC} $1"; }
 err() { echo -e "${RED}[✘]${NC} $1"; exit 1; }
 info() { echo -e "${CYAN}[i]${NC} $1"; }
 
+ask_yn() {
+  local prompt="$1" answer
+  while true; do
+    read -rp "$prompt [y/n]: " answer
+    case "$answer" in
+      [Yy]*) return 0 ;;
+      [Nn]*) return 1 ;;
+      *) echo "y か n で答えてください。" ;;
+    esac
+  done
+}
+
 # --- Parse arguments ---
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -101,15 +113,23 @@ remove_stale_pacman_lock() {
 }
 remove_stale_pacman_lock
 
-# --- Tailscale: インストール・デーモン起動・ログイン確認 ---
+# --- Tailscale: インストール・ログイン (旧 cachyos-cachyui/install.sh と同じ手順) ---
 if ! command -v tailscale &>/dev/null; then
   warn "Tailscale is not installed. Installing now..."
-  remove_stale_pacman_lock
-  pacman -S --needed --noconfirm tailscale
+  # 旧 install.sh と同じく公式スクリプトで導入する (curl が無い場合は pacman にフォールバック)
+  if command -v curl &>/dev/null; then
+    curl -fsSL https://tailscale.com/install.sh | sh
+  else
+    remove_stale_pacman_lock
+    pacman -S --needed --noconfirm tailscale
+  fi
 fi
 
-# パッケージを入れただけでは tailscaled が起動していないことがある。
-# 起動していないと tailscale status も失敗するため、ここで必ず有効化・起動する。
+if ! command -v tailscale &>/dev/null; then
+  err "Tailscale のインストールに失敗しました。"
+fi
+
+# 公式スクリプト/pacman 途中でデーモンが止まっている場合に備えて起動を保証する
 if command -v systemctl &>/dev/null; then
   if ! systemctl is-active --quiet tailscaled.service 2>/dev/null; then
     log "Starting tailscaled.service..."
@@ -126,15 +146,35 @@ done
 
 TAILSCALE_CONNECTED=1
 if ! tailscale status &>/dev/null; then
-  # 認証キーが渡されていれば非対話でログインする (キーは表示しない)
   if [[ -n "${TAILSCALE_AUTHKEY:-}" ]]; then
+    # 非対話環境では環境変数の authkey を使う (キーは画面に出さない)
     log "TAILSCALE_AUTHKEY で Tailscale にログインします..."
-    if ! tailscale up --authkey="$TAILSCALE_AUTHKEY" >/dev/null 2>&1; then
+    tailscale up --authkey="$TAILSCALE_AUTHKEY" >/dev/null 2>&1 || \
       warn "authkey でのログインに失敗しました。"
-    fi
   elif [[ -t 0 ]]; then
-    read -rp "Tailscale にログインしますか？ [y/N]: " TS_LOGIN
-    if [[ "$TS_LOGIN" =~ ^[Yy] ]]; then
+    # 旧 install.sh と同じ対話フロー: authkey 入力 → 失敗時は再入力 or ブラウザ認証
+    echo ""
+    if ask_yn "Tailscale の authkey がありますか？"; then
+      while true; do
+        read -rsp "authkey を入力してください（tskeyから始まる文字列。入力は非表示）: " TS_AUTHKEY
+        echo ""
+        if [[ -z "${TS_AUTHKEY:-}" ]]; then
+          warn "authkey が空です。もう一度入力してください。"
+          continue
+        fi
+        if tailscale up --authkey="$TS_AUTHKEY"; then
+          unset TS_AUTHKEY
+          break
+        fi
+        unset TS_AUTHKEY
+        warn "authkey での認証に失敗しました (無効・期限切れの可能性があります)。"
+        if ask_yn "ブラウザ認証をしますか？"; then
+          tailscale up || warn "Tailscale のログインに失敗しました。"
+          break
+        fi
+      done
+    else
+      info "authkey未入力のためブラウザ認証フローを開始します"
       tailscale up || warn "Tailscale のログインに失敗しました。"
     fi
   fi

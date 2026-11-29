@@ -130,7 +130,7 @@ sudo bash setup.sh --no-restart     # デプロイのみ行い、再起動は手
 sudo TAILSCALE_AUTHKEY=tskey-... bash setup.sh  # authkey で非対話ログイン (任意)
 ```
 
-Tailscale 未ログインの場合は `tailscaled.service` を起動したうえで警告を出し、cachy-UI のインストールは続行します。serve (HTTPS) 設定だけ後回しになるので、ログイン後に `sudo tailscale up` と `sudo tailscale serve --bg --https 3355 http://127.0.0.1:3355` を実行してください。
+Tailscale 未導入なら公式インストーラ (`curl https://tailscale.com/install.sh | sh`) で導入し、`tailscaled.service` を起動します。未ログインの場合は authkey 入力またはブラウザ認証 (`tailscale up`) を試みます (旧 `cachyos-cachyui/install.sh` と同じ手順)。ログインできなくても警告を出してインストールは続行します。serve (HTTPS) 設定だけ後回しになるので、後で `sudo tailscale up` と `sudo tailscale serve --bg --https 3355 http://127.0.0.1:3355` を実行してください。
 
 スクリプトは以下を自動で実行します:
 
