@@ -15,13 +15,14 @@ ask_yn() {
     done
 }
 
-# tailscaled が実際にコマンドを受け付けているか（ログイン状態は問わない）
+# デーモンが起動しているかだけを確認する。
+# 注意: `tailscale status` は未ログインでも非ゼロを返すため、ここでは使わない
+# (認証前のこの時点では「コマンドを受け付けない」と誤判定してしまう)。
 tailscaled_ready() {
-    sudo systemctl is-active --quiet tailscaled.service 2>/dev/null &&
-        sudo tailscale status >/dev/null 2>&1
+    sudo systemctl is-active --quiet tailscaled.service 2>/dev/null
 }
 
-# 起動直後はソケットが用意されるまで時間がかかる (setup.sh と同じ要領)
+# 起動直後にサービスが active になるまで少し待つ
 wait_tailscaled() {
     for _ in {1..15}; do
         tailscaled_ready && return 0
@@ -45,8 +46,7 @@ if command -v systemctl &>/dev/null && ! tailscaled_ready; then
     sudo systemctl enable --now tailscaled.service 2>/dev/null || \
         echo "[warn] tailscaled.service の起動に失敗しました。'sudo systemctl status tailscaled' を確認してください。"
     if ! wait_tailscaled; then
-        echo "[warn] tailscaled が起動してもコマンドを受け付けません。"
-        echo "       'sudo journalctl -u tailscaled -n 50' を確認してください。"
+        echo "[warn] tailscaled.service が起動していません。'sudo systemctl status tailscaled' を確認してください。"
     fi
 fi
 
