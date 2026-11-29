@@ -1588,10 +1588,10 @@ async function loadLimineIsopart() {
 
 function sendIsopartCommand() {
   switchTab('terminal');
-  showStatus('create-isopart の取得コマンドをターミナルに送信しました', 'info');
+  showStatus('同梱の create-isopart スクリプトをターミナルに送信しました', 'info');
   setTimeout(() => {
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'input', data: 'curl -fsSL -o /tmp/create-isopart.sh https://raw.githubusercontent.com/hirogura/create-isopart/main/create-isopart.sh && chmod +x /tmp/create-isopart.sh && sudo bash /tmp/create-isopart.sh\n' }));
+      ws.send(JSON.stringify({ type: 'input', data: 'sudo bash "$HOME/workspace/cachyui/cachyui-main/scripts/create-isopart.sh"\n' }));
     } else {
       showStatus('ターミナルに接続できません', 'error');
     }
@@ -3613,7 +3613,7 @@ function renderVentoyUI(data) {
 async function installVentoyUI() {
   const statusEl = document.getElementById('ventoy-ui-status');
   const btn = document.getElementById('btn-ventoy-ui-install');
-  if (!confirm('Ventoy-UIをインストールしますか？\n\n/opt/ventoy-ui に取得し、systemd サービス (ventoy-ui) として登録・起動します。\n数分かかる場合があります。')) return;
+  if (!confirm('Ventoy-UIをインストールしますか？\n\n同梱ソースを ~/workspace/ventoyui/ventoyui-main に配置し、systemd サービス (ventoy-ui) として登録・起動します。\nアプリ自体は別タブで開きます。\n数分かかる場合があります。')) return;
   if (btn) btn.disabled = true;
   if (statusEl) {
     statusEl.className = 'status-msg show info';
@@ -4119,13 +4119,13 @@ async function loadAppsStatus() {
   }
 }
 
-const MOZC_SETUP_URL = 'https://raw.githubusercontent.com/hirogura/scripts/main/cachyos-mozcjp.sh';
+const MOZC_SETUP_SCRIPT = '$HOME/workspace/cachyui/cachyui-main/scripts/cachyos-mozcjp.sh';
 
 function buildAppInstallScript(keys) {
   const cmds = {
     japanese: [
       "echo '==> 日本語入力 (fcitx5 + Mozc) をセットアップします'",
-      `sudo env SUDO_USER="$(id -un)" HOME="$HOME" bash -c "curl -fsSL '${MOZC_SETUP_URL}' | bash"`
+      `sudo env SUDO_USER="$(id -un)" HOME="$HOME" bash "${MOZC_SETUP_SCRIPT}"`
     ],
     chrome: [
       "echo '==> Google Chrome をインストールします'",

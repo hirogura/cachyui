@@ -73,7 +73,7 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 
 - **アプリのインストール**: [3-soft.sh](https://github.com/hirogura/cachyos-scripts.git) を参考に、日本語入力 (fcitx5 + Mozc の [cachyos-mozcjp.sh](https://github.com/hirogura/scripts/main/cachyos-mozcjp.sh) を実行)・Google Chrome / Microsoft Edge (`paru` 経由)・Thunderbird・LibreOffice・VLC・SSH (`sshd` 有効化 + `ufw allow ssh`)・リモートデスクトップ (`krdp`) をチェック式で一括インストールします。
 - **デスクトップショートカット**: [4-desktopicon.sh](https://github.com/hirogura/cachyos-scripts.git) を参考に、Chrome / Edge / Thunderbird / LibreOffice (Calc・Writer・Impress) / VLC / Dolphin / KDEシステム設定 / Konsole / KWrite / システムモニタ / アップデート (`pacman -Syu`) のショートカットをチェック式でデスクトップに作成します。
-- **Ventoy-UI**: [ventoy-ui](https://github.com/hirogura/ventoy-ui.git) を `/opt/ventoy-ui` に取得し、systemd サービス (`ventoy-ui`) として登録・起動します。Tailscale Serve 経由 (HTTPS:3363) で利用できます。
+- **Ventoy-UI**: 同梱ソース (`cachyui-main/ventoyui/`) を `~/workspace/ventoyui/ventoyui-main` に配置し、systemd サービス (`ventoy-ui`) として登録・起動します。Tailscale Serve 経由 (HTTPS:3363) で利用でき、アプリは別タブで開きます。旧 `/opt/ventoy-ui` もインストール済みとして扱います。
 - **その他の設定**: ノートPCで画面を閉じてもスリープしない設定 (systemd-logind の蓋閉じ動作を `ignore` に変更) と、pacman のロックファイル (`/var/lib/pacman/db.lck`) の削除 (CachyOS Hello の「Remove db lock」と同じ動作) を切り替えられます。
 - **旧 simdjson への切り戻し**: `cachyupdate` で simdjson が 2:5.2.0 に更新されると `libsimdjson.so.36` が消え、旧 SONAME にリンクされた nodejs が起動不可になります (pacman は SONAME 変更を検出できず nodejs が再ビルドされないため)。「実行」ボタンでキャッシュ済み simdjson から `vercmp` により更新直前のバージョンを自動選択して戻し (バージョン固定なし)、`selfcode` / `easy-lxd` サービスを再起動します。`IgnorePkg` は設定しないため、nodejs が再ビルドされたら通常の更新に戻してください。
 
@@ -84,11 +84,13 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 - [selfcode (Ubuntu/CachyOS共通)](https://github.com/hirogura/selfcode.git) — `~/workspace/selfcode/selfcode-main`, `:3339`。ソースは `cachyui-main/selfcode/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用 (`npm install` は導入時のみ実行)。cachy-UI からのアクセスは `:3339` を公開せず `/selfcode/` プロキシ経由。旧 `/opt/lxd-data/selfcode` もインストール済みとして扱う
 - [Easy LXD (Ubuntu/CachyOS共通)](https://github.com/hirogura/easylxd.git) — `~/workspace/easylxd/easylxd-main`, `:3329`。ソースは `cachyui-main/easylxd/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。cachy-UI からのアクセスは `:3329` を公開せず `/easylxd/` プロキシ経由。旧 `/opt/easy-lxd` もインストール済みとして扱う
 - [vmmanager (Ubuntu/CachyOS共通)](https://github.com/hirogura/vmmanager.git) — `~/workspace/vmmanager/vmmanager-main`, `:8090`。ソースと noVNC は `cachyui-main/vmmanager/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。cachy-UI からのアクセスは `:8090` を公開せず `/vmmanager/` プロキシ経由。旧 `/opt/vm-manage` もインストール済みとして扱う
-- [Ventoy-UI](https://github.com/hirogura/ventoy-ui.git) — `/opt/ventoy-ui`, `:3363` (「アプリ/設定」から導入)
+- [Ventoy-UI](https://github.com/hirogura/ventoy-ui.git) — `~/workspace/ventoyui/ventoyui-main`, `:3363`。ソースは `cachyui-main/ventoyui/` に同梱しており、「アプリ/設定」から同梱ソースを配置して導入します。アプリは別タブで開きます
 
 selfcode / Disk Manager / selfEx / VM Manager / Easy LXD / SelfRDP のソースをこのリポジトリ側で修正した場合は、cachy-UI のアップデート (`setup.sh`) 実行時に同梱ソースがインストール先へ自動同期され、各サービスが再起動します（`git pull` 後のセルフアップデートにも適用されます）。個別に反映したい場合は各タブの「アップデート」ボタンを使ってください (`sync-selfcode.sh` / `sync-diskmanager.sh` / `sync-selfex.sh` / `sync-vmmanager.sh` / `sync-easylxd.sh` / `sync-selfrdp.sh` をターミナル実行)。`node_modules` / `venv` / `logs` / 生成された設定・シークレットは保持され、外部リポジトリへの取得は行いません。
 
 各アプリ本体に上位リポジトリから最新版を取得する「アップデート」ボタンがありましたが、別タブで開いたときも含めて cachy-UI 側のボタンと競合しないよう、プロキシ配信時に非表示にしています。更新は必ず cachy-UI の各タブの「アップデート」または cachy-UI 自体のアップデートから行ってください。
+
+Limine 編集画面の ISO パーティション作成 (`scripts/create-isopart.sh`) と、「アプリ/設定」の日本語入力セットアップ (`scripts/cachyos-mozcjp.sh`) もこのリポジトリ内に同梱しました。外部の GitHub raw スクリプトを取得せず、同梱ファイルをターミナルで実行します。
 
 ### リモートデスクトップ (SelfRDP 内蔵) について
 
@@ -227,7 +229,7 @@ sudo systemctl stop cachyui
     └── Easy LXD (同梱ソースからオンデマンド導入: /easylxd/ HTTP/SSE/WebSocket 中継、公開ポートなし)
 
 [連携アプリ (別サービス・Tailscale Serve 経由)]
-    └── Ventoy-UI    :3363  /opt/ventoy-ui
+    └── Ventoy-UI    :3363  ~/workspace/ventoyui/ventoyui-main  (同梱ソースから導入、別タブで開く)
 ```
 
 ## 開発

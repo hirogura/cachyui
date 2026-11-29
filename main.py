@@ -2879,8 +2879,11 @@ async def remotedesktop_jet(websocket: WebSocket):
 # ============================================================
 # デスクトップアプリ (pacman等) とは異なり、/opt/ventoy-ui に clone して
 # systemd サービス (ventoy-ui) として常駐させ、Tailscale Serve 経由で使う Webアプリ。
-VENTOY_UI_DIR = "/opt/ventoy-ui"
-VENTOY_UI_REPO = "https://github.com/hirogura/ventoy-ui.git"
+VENTOY_UI_DIR = (
+    Path(get_primary_user()[1]) / "workspace" / "ventoyui" / "ventoyui-main"
+)
+VENTOY_UI_LEGACY_DIR = Path("/opt/ventoy-ui")
+VENTOY_UI_SRC = Path(__file__).parent / "ventoyui"
 VENTOY_UI_PORT = 3363
 VENTOY_UI_SERVICE = "ventoy-ui"
 
@@ -2903,8 +2906,11 @@ async def _tailscale_https_url(port: int) -> str | None:
 async def ventoyui_status():
     """Ventoy-UI の導入状態と起動用 URL を返す。"""
     svc = await run_cmd(f"systemctl is-enabled {VENTOY_UI_SERVICE} 2>/dev/null", timeout=5)
-    dir_check = await run_cmd(f"test -d {shlex.quote(VENTOY_UI_DIR)}", timeout=5)
-    installed = svc["returncode"] == 0 or dir_check["returncode"] == 0
+    checks = await asyncio.gather(*[
+        run_cmd(f"test -d {shlex.quote(str(path))}", timeout=5)
+        for path in (VENTOY_UI_DIR, VENTOY_UI_LEGACY_DIR)
+    ])
+    installed = svc["returncode"] == 0 or any(r["returncode"] == 0 for r in checks)
 
     active = ""
     if installed:
@@ -2917,22 +2923,33 @@ async def ventoyui_status():
 
 @app.post("/api/ventoyui/install")
 async def ventoyui_install():
-    """Ventoy-UI をインストール/更新する (git clone/pull + systemd登録)。"""
+    """同梱ソースから Ventoy-UI をインストール/更新する (外部リポジトリ不使用)。"""
     logs: list[str] = []
-    if os.path.isdir(os.path.join(VENTOY_UI_DIR, ".git")):
-        r = await run_cmd(_sudo(f"git -C {shlex.quote(VENTOY_UI_DIR)} pull --ff-only"), timeout=300)
-        logs.append((r["stdout"] or r["stderr"]).strip())
-        if r["returncode"] != 0:
-            return {"success": False,
-                    "message": f"更新に失敗しました: {(r['stderr'] or r['stdout']).strip()[:500]}"}
-    else:
-        r = await run_cmd(_sudo(f"git clone --depth 1 {VENTOY_UI_REPO} {shlex.quote(VENTOY_UI_DIR)}"), timeout=300)
-        logs.append((r["stdout"] or r["stderr"]).strip())
-        if r["returncode"] != 0:
-            return {"success": False,
-                    "message": f"ダウンロードに失敗しました: {(r['stderr'] or r['stdout']).strip()[:500]}"}
+    if not (VENTOY_UI_SRC / "app.py").is_file():
+        return {"success": False, "message": "同梱の Ventoy-UI ソースが見つかりません"}
+    r = await run_cmd(
+        _sudo(
+            f"mkdir -p {shlex.quote(str(VENTOY_UI_DIR))} && "
+            f"cp -a {shlex.quote(str(VENTOY_UI_SRC))}/. {shlex.quote(str(VENTOY_UI_DIR))}/"
+        ),
+        timeout=300,
+    )
+    logs.append((r["stdout"] or r["stderr"]).strip())
+    if r["returncode"] != 0:
+        return {"success": False,
+                "message": f"ソースの配置に失敗しました: {(r['stderr'] or r['stdout']).strip()[:500]}"}
 
+    # 同梱ユニットのプレースホルダを実際のインストール先に置き換える
+    svc_content = (VENTOY_UI_SRC / "ventoy-ui.service").read_text(encoding="utf-8")
+    svc_content = svc_content.replace("__VENTOYUI_DIR__", str(VENTOY_UI_DIR))
     svc_src = os.path.join(VENTOY_UI_DIR, "ventoy-ui.service")
+    r = await run_cmd(
+        _sudo(f"tee {shlex.quote(svc_src)} >/dev/null"),
+        timeout=60,
+        stdin_data=svc_content,
+    )
+    if r["returncode"] != 0:
+        return {"success": False, "message": "systemd ユニットの配置に失敗しました"}
     steps = [
         _sudo(f"cp {shlex.quote(svc_src)} /etc/systemd/system/{VENTOY_UI_SERVICE}.service"),
         _sudo("systemctl daemon-reload"),
@@ -6115,7 +6132,8 @@ async def _snapper_assistant_restore(cfg: str, number: int) -> dict | None:
 # 参考: https://github.com/hirogura/cachyos-scripts.git
 #   3-soft.sh (日本語入力/mozc・Chrome/Edge・Thunderbird・LibreOffice・VLC)
 #   4-desktopicon.sh (デスクトップショートカット)
-MOZC_SETUP_URL = "https://raw.githubusercontent.com/hirogura/scripts/main/cachyos-mozcjp.sh"
+# 日本語入力セットアップスクリプトはリポジトリ内に同梱 (外部取得なし)
+MOZC_SETUP_SCRIPT = Path(__file__).parent / "scripts" / "cachyos-mozcjp.sh"
 
 APP_INSTALL_KEYS = ("japanese", "chrome", "edge", "thunderbird", "libreoffice", "vlc", "ssh", "rdp")
 
@@ -6201,7 +6219,7 @@ async def _install_single_app(key: str) -> dict:
         # プライマリユーザーを明示して実行する。
         username, home, _shell = get_primary_user()
         ok = await _step(
-            _sudo(f"bash -c {shlex.quote(f'curl -fsSL {MOZC_SETUP_URL} | bash')}"),
+            _sudo(f"bash {shlex.quote(str(MOZC_SETUP_SCRIPT))}"),
             timeout=600,
             extra_env={"SUDO_USER": username, "HOME": home if IS_ROOT else os.environ.get("HOME", home)},
         )
