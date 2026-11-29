@@ -1982,6 +1982,13 @@ VMMANAGER_LEGACY_DIR = Path("/opt/vm-manage")
 VMMANAGER_UPSTREAM = f"http://127.0.0.1:{VMMANAGER_PORT}"
 VMMANAGER_PREFIX = "/vmmanager"
 
+# --- Easy LXD: 別ポートを公開せず cachy-UI と同一オリジンで右ペインに埋め込む ---
+EASYLXD_PORT = int(os.environ.get("EASYLXD_PORT", "3329"))
+EASYLXD_DIR = Path(get_primary_user()[1]) / "workspace" / "easylxd" / "easylxd-main"
+EASYLXD_LEGACY_DIR = Path("/opt/easy-lxd")
+EASYLXD_UPSTREAM = f"http://127.0.0.1:{EASYLXD_PORT}"
+EASYLXD_PREFIX = "/easylxd"
+
 
 class _SelfcodeNoRedirect(urllib.request.HTTPRedirectHandler):
     """アップストリームのリダイレクトはそのままクライアントへ渡す。"""
@@ -2131,6 +2138,26 @@ def _rewrite_vmmanager_body(content_type: str, raw: bytes) -> bytes:
     return text.encode("utf-8") if text != original else raw
 
 
+_EASYLXD_URL_RE = re.compile(r'(["\'`])/(api/[^"\'`]*|favicon\.svg)')
+
+
+def _rewrite_easylxd_body(content_type: str, raw: bytes) -> bytes:
+    if not any(t in content_type for t in ("text/html", "javascript", "text/css")):
+        return raw
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw
+    original = text
+    text = text.replace(
+        "location.host}/ws/terminal?", f"location.host}}{EASYLXD_PREFIX}/ws/terminal?"
+    )
+    text = _EASYLXD_URL_RE.sub(
+        lambda m: f"{m.group(1)}{EASYLXD_PREFIX}/{m.group(2)}", text
+    )
+    return text.encode("utf-8") if text != original else raw
+
+
 @app.get("/api/selfcode/status")
 async def selfcode_status():
     """インストール状態と、同一オリジンでの表示 URL を返す。"""
@@ -2262,26 +2289,159 @@ async def selfcode_websocket(websocket: WebSocket, ws_path: str):
 
 
 @app.get("/api/easylxd/status")
-
 async def easylxd_status():
-    """Check if Easy LXD is installed and return its URL."""
+    """インストール状態と、同一オリジンでの表示 URL を返す。"""
     svc = await run_cmd("systemctl is-enabled easy-lxd 2>/dev/null", timeout=5)
-    dir_check = await run_cmd("test -d /opt/easy-lxd", timeout=5)
-    installed = svc["returncode"] == 0 or dir_check["returncode"] == 0
-
-    url = None
+    checks = await asyncio.gather(*[
+        run_cmd(f"test -d {shlex.quote(str(path))}", timeout=5)
+        for path in (EASYLXD_DIR, EASYLXD_LEGACY_DIR)
+    ])
+    installed = svc["returncode"] == 0 or any(r["returncode"] == 0 for r in checks)
+    active = False
     if installed:
-        ts = await run_cmd("tailscale status --json 2>/dev/null", timeout=5)
-        try:
-            data = json.loads(ts["stdout"])
-            dns = data.get("Self", {}).get("DNSName", "")
-            if dns:
-                hostname = dns.rstrip(".")
-                url = f"https://{hostname}:3329/"
-        except (json.JSONDecodeError, KeyError):
-            pass
+        state = await run_cmd("systemctl is-active easy-lxd 2>/dev/null", timeout=5)
+        active = state["returncode"] == 0
+    return {
+        "installed": installed,
+        "active": active,
+        "url": f"{EASYLXD_PREFIX}/" if installed else None,
+    }
 
-    return {"installed": installed, "url": url}
+
+@app.get(EASYLXD_PREFIX)
+async def easylxd_root_redirect():
+    return RedirectResponse(url=f"{EASYLXD_PREFIX}/")
+
+
+@app.api_route(
+    EASYLXD_PREFIX + "/{asset_path:path}",
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"],
+)
+async def easylxd_proxy(request: Request, asset_path: str):
+    """Easy LXD を cachy-UI と同一オリジン・同一ポートで中継する。
+
+    /api/.../stream は SSE なのでストリーミングのまま転送する。
+    """
+    target = f"{EASYLXD_UPSTREAM}/{asset_path}"
+    if request.url.query:
+        target += "?" + request.url.query
+    body = await request.body()
+    headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
+    }
+    headers["Accept-Encoding"] = "identity"
+    upstream = urllib.request.Request(
+        target, data=body if body else None, headers=headers, method=request.method
+    )
+    excluded = {
+        "content-length", "transfer-encoding", "connection",
+        "content-encoding", "etag", "content-type", "location",
+    }
+    try:
+        resp = await asyncio.to_thread(
+            lambda: _SELFCODE_OPENER.open(upstream, timeout=30)
+        )
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        resp_headers = dict(exc.headers.items())
+        content_type = _response_header(resp_headers, "Content-Type")
+        raw = _rewrite_easylxd_body(content_type, raw)
+        out_headers = {
+            k: v for k, v in resp_headers.items() if k.lower() not in excluded
+        }
+        out_headers["Cache-Control"] = "no-store"
+        return Response(
+            content=raw, status_code=exc.code, headers=out_headers,
+            media_type=content_type or None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Easy LXD に接続できません: {exc}")
+
+    resp_headers = dict(resp.headers.items())
+    content_type = _response_header(resp_headers, "Content-Type")
+    out_headers = {
+        k: v for k, v in resp_headers.items() if k.lower() not in excluded
+    }
+    out_headers["Cache-Control"] = "no-cache"
+
+    if content_type.startswith("text/event-stream"):
+
+        def _stream():
+            try:
+                while True:
+                    chunk = resp.read(4096)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                resp.close()
+
+        return StreamingResponse(
+            _stream(), status_code=resp.status, headers=out_headers,
+            media_type=content_type or "text/event-stream",
+        )
+
+    raw = resp.read()
+    resp.close()
+    raw = _rewrite_easylxd_body(content_type, raw)
+    return Response(
+        content=raw, status_code=resp.status, headers=out_headers,
+        media_type=content_type or None,
+    )
+
+
+@app.websocket(EASYLXD_PREFIX + "/ws/{ws_path:path}")
+async def easylxd_websocket(websocket: WebSocket, ws_path: str):
+    """Easy LXD のターミナル WebSocket を同一オリジンで双方向中継する。"""
+    await websocket.accept()
+    uri = f"ws://127.0.0.1:{EASYLXD_PORT}/ws/{ws_path}"
+    if websocket.url.query:
+        uri += "?" + websocket.url.query
+    cookie = websocket.headers.get("cookie")
+    extra_headers = {"Cookie": cookie} if cookie else None
+    try:
+        async with websockets.connect(
+            uri, max_size=None, open_timeout=10, additional_headers=extra_headers
+        ) as upstream:
+            async def browser_to_upstream():
+                while True:
+                    message = await websocket.receive()
+                    if message["type"] == "websocket.disconnect":
+                        break
+                    data = message.get("bytes")
+                    if data is not None:
+                        await upstream.send(data)
+                    elif message.get("text") is not None:
+                        await upstream.send(message["text"])
+
+            async def upstream_to_browser():
+                async for message in upstream:
+                    if isinstance(message, bytes):
+                        await websocket.send_bytes(message)
+                    else:
+                        await websocket.send_text(message)
+
+            tasks = [
+                asyncio.create_task(browser_to_upstream()),
+                asyncio.create_task(upstream_to_browser()),
+            ]
+            done, pending = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+            for task in done:
+                if not task.cancelled() and task.exception():
+                    raise task.exception()
+    except Exception as exc:
+        logging.warning("Easy LXD WebSocket relay: %s", exc)
+    finally:
+        try:
+            await websocket.close()
+        except Exception:
+            pass
 
 
 @app.get("/api/vmmanager/status")

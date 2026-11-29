@@ -33,7 +33,7 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 | Wi-Fi管理 | 周囲のWi-Fiスキャン・接続・切断・保存済み接続の削除・Wi-FiラジオのON/OFF |
 | ディスク | ディスク・パーティション情報の表示専用ページ。パーティションの作成・削除・マウント・LVM操作は「Disk Manager」で実施 |
 | Limine編集 | Limineエントリー一覧・削除、ISOブートエントリー追加 (cachy-isoboot 方式)、/iso 状態表示・create-isopart 誘導、CachyOS ISO (エディション選択)・汎用ISOダウンロード（/isoへwget保存、進捗表示・キャンセル対応）、default_entry・表示時間(timeout) 設定 |
-| Easy LXD | 連携アプリの導入状態確認と起動。未インストールの場合は確認ダイアログ表示後にターミナルでインストール、インストール済みならサイトを新しいタブで開く |
+| Easy LXD | cachy-UI に同梱したソースからオンデマンド導入。右ペインの専用ページで操作し、未導入なら「インストール」ボタンでターミナルにコマンドを送信。導入後は cachy-UI と同じポートの `/easylxd/` プロキシ経由で埋め込み表示 (別ポートの公開なし、SSE とターミナル WebSocket も同一オリジンで中継) |
 | VM Manager | cachy-UI に同梱したソース (noVNC 含む) からオンデマンド導入。右ペインの専用ページで操作し、未導入なら「インストール」ボタンでターミナルにコマンドを送信。導入後は cachy-UI と同じポートの `/vmmanager/` プロキシ経由で埋め込み表示 (別ポートの公開なし、SSH WebSocket と noVNC の websockify も同一オリジンで中継) |
 | selfEx | cachy-UI に同梱したソースからオンデマンド導入。右ペインの専用ページで操作し、未導入なら「インストール」ボタンでターミナルにコマンドを送信。導入後は cachy-UI と同じポートの `/selfex/` プロキシ経由で埋め込み表示 (別ポートの公開なし、WebSocket ターミナルも同一オリジンで中継) |
 | Disk Manager | cachy-UI に同梱したソースからオンデマンド導入。右ペインの専用ページの「インストール」ボタンでターミナルにコマンドを送信し、進捗・エラーをその場で確認できる。導入後は cachy-UI と同じポートの `/diskmanager/` プロキシ経由で右ペインに埋め込み表示 (別ポートの公開なし、ログストリームも同一オリジンで中継) |
@@ -82,11 +82,11 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 - [selfEx](https://github.com/hirogura/selfex.git) — `~/workspace/selfex/selfex-main`, `:3362`。ソースは `cachyui-main/selfex/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。`server.js` はインストール時に生成されるため同期では保持され、`server.js.template` が変更された場合のみ設定値（ポート・ルート・シークレット）を引き継いで再生成される。cachy-UI からのアクセスは `:3362` を公開せず `/selfex/` プロキシ経由。旧 `/opt/selfex` もインストール済みとして扱う
 - [Disk Manager](https://github.com/hirogura/diskmanager.git) — `~/workspace/diskmanager/diskmanager-main`, `:3361` (ディスク・パーティション操作)。ソースは `cachyui-main/diskmanager/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。cachy-UI からのアクセスは `:3361` を公開せず `/diskmanager/` プロキシ経由。旧 `/opt/diskmanager` もインストール済みとして扱う
 - [selfcode (Ubuntu/CachyOS共通)](https://github.com/hirogura/selfcode.git) — `~/workspace/selfcode/selfcode-main`, `:3339`。ソースは `cachyui-main/selfcode/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用 (`npm install` は導入時のみ実行)。cachy-UI からのアクセスは `:3339` を公開せず `/selfcode/` プロキシ経由。旧 `/opt/lxd-data/selfcode` もインストール済みとして扱う
-- [Easy LXD (Ubuntu/CachyOS共通)](https://github.com/hirogura/easylxd.git) — `/opt/easy-lxd`, `:3329`
+- [Easy LXD (Ubuntu/CachyOS共通)](https://github.com/hirogura/easylxd.git) — `~/workspace/easylxd/easylxd-main`, `:3329`。ソースは `cachyui-main/easylxd/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。cachy-UI からのアクセスは `:3329` を公開せず `/easylxd/` プロキシ経由。旧 `/opt/easy-lxd` もインストール済みとして扱う
 - [vmmanager (Ubuntu/CachyOS共通)](https://github.com/hirogura/vmmanager.git) — `~/workspace/vmmanager/vmmanager-main`, `:8090`。ソースと noVNC は `cachyui-main/vmmanager/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。cachy-UI からのアクセスは `:8090` を公開せず `/vmmanager/` プロキシ経由。旧 `/opt/vm-manage` もインストール済みとして扱う
 - [Ventoy-UI](https://github.com/hirogura/ventoy-ui.git) — `/opt/ventoy-ui`, `:3363` (「アプリ/設定」から導入)
 
-selfcode / Disk Manager / selfEx / VM Manager のソースをこのリポジトリ側で修正した場合は、cachy-UI のアップデート (`setup.sh`) 実行時に同梱ソースがインストール先へ自動同期され、各サービスが再起動します（`git pull` 後のセルフアップデートにも適用されます）。個別に反映したい場合は各タブの「アップデート」ボタンを使ってください (`sync-selfcode.sh` / `sync-diskmanager.sh` / `sync-selfex.sh` / `sync-vmmanager.sh` をターミナル実行)。`node_modules` / `venv` / `logs` / 生成された設定・シークレットは保持され、外部リポジトリへの取得は行いません。
+selfcode / Disk Manager / selfEx / VM Manager / Easy LXD のソースをこのリポジトリ側で修正した場合は、cachy-UI のアップデート (`setup.sh`) 実行時に同梱ソースがインストール先へ自動同期され、各サービスが再起動します（`git pull` 後のセルフアップデートにも適用されます）。個別に反映したい場合は各タブの「アップデート」ボタンを使ってください (`sync-selfcode.sh` / `sync-diskmanager.sh` / `sync-selfex.sh` / `sync-vmmanager.sh` / `sync-easylxd.sh` をターミナル実行)。`node_modules` / `venv` / `logs` / 生成された設定・シークレットは保持され、外部リポジトリへの取得は行いません。
 
 ### リモートデスクトップ (SelfRDP 内蔵) について
 
@@ -221,10 +221,10 @@ sudo systemctl stop cachyui
     ├── selfcode (同梱ソースからオンデマンド導入: /selfcode/ HTTP/WebSocket 中継、公開ポートなし)
     ├── Disk Manager (同梱ソースからオンデマンド導入: /diskmanager/ HTTP/SSE 中継、公開ポートなし)
     ├── selfEx (同梱ソースからオンデマンド導入: /selfex/ HTTP/WebSocket 中継、公開ポートなし)
-    └── VM Manager (同梱ソース + noVNC: /vmmanager/ HTTP/SSH WS/websockify 中継、公開ポートなし)
+    ├── VM Manager (同梱ソース + noVNC: /vmmanager/ HTTP/SSH WS/websockify 中継、公開ポートなし)
+    └── Easy LXD (同梱ソースからオンデマンド導入: /easylxd/ HTTP/SSE/WebSocket 中継、公開ポートなし)
 
 [連携アプリ (別サービス・Tailscale Serve 経由)]
-    ├── Easy LXD     :3329  /opt/easy-lxd
     └── Ventoy-UI    :3363  /opt/ventoy-ui
 ```
 

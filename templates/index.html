@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>cachy-UI</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/style.css?v=17">
+  <link rel="stylesheet" href="/static/style.css?v=18">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css">
   <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
@@ -66,7 +66,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
         <span>selfcode</span>
       </li>
-      <li data-tab="easylxd" onclick="openEasyLXD()">
+      <li data-tab="easylxd">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
         <span>Easy LXD</span>
       </li>
@@ -388,6 +388,31 @@
       </div>
       <div id="vmmanager-status" class="status-msg"></div>
       <div id="vmmanager-container">
+        <p class="muted">読み込み中<span class="spinner"></span></p>
+      </div>
+    </section>
+
+    <!-- Easy LXD (この PC 専用 / cachy-UI と同一ポートで内蔵) -->
+    <section id="tab-easylxd" class="tab-content">
+      <div class="terminal-header">
+        <h1>Easy LXD<span class="muted" style="font-size:0.8rem;margin-left:0.75rem;font-weight:400;">このPC専用 / 公開ポート追加なし</span></h1>
+        <div class="btn-group">
+          <button class="btn btn-secondary" onclick="loadEasyLXDPage()" title="インストール状態を再確認します">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>
+            更新
+          </button>
+          <button class="btn btn-secondary" onclick="updateEasyLXD()" title="このリポジトリの同梱ソースをインストール先へ反映します">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M4 20h16"/></svg>
+            アップデート
+          </button>
+          <button class="btn btn-secondary" onclick="window.open('/easylxd/', '_blank')" title="別タブで開きます">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+            別タブで開く
+          </button>
+        </div>
+      </div>
+      <div id="easylxd-status" class="status-msg"></div>
+      <div id="easylxd-container">
         <p class="muted">読み込み中<span class="spinner"></span></p>
       </div>
     </section>
@@ -961,6 +986,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=64"></script>
+  <script src="/static/app.js?v=65"></script>
 </body>
 </html>

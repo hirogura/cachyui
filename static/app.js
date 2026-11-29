@@ -28,10 +28,9 @@ const TERM_SESSION_KEY = 'cachyui_terminal_session';
 const TERM_SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 // --- Tab Navigation ---
-// 外部ツールタブ (EasyLXD) は別ページを開くだけで
-// 対応する tab-xxx セクションが存在しないため、汎用リスナー・switchTabから除外する。
-// selfcode / Disk Manager / selfEx / VM Manager は cachy-UI と同一オリジンで右ペインに埋め込むため除外しない。
-const EXTERNAL_TABS = new Set(['easylxd']);
+// すべての連携アプリを cachy-UI と同一オリジンで右ペインに埋め込むため、
+// 別タブを開く外部ツールはなくなった (互換のため空セットを残す)。
+const EXTERNAL_TABS = new Set([]);
 document.querySelectorAll('.nav-links li').forEach(li => {
   li.addEventListener('click', () => {
     if (EXTERNAL_TABS.has(li.dataset.tab)) return;
@@ -57,12 +56,12 @@ function switchTab(tab) {
   currentTab = tab;
   document.querySelectorAll('.nav-links li').forEach(l => l.classList.toggle('active', l.dataset.tab === tab));
   document.querySelectorAll('.tab-content').forEach(t => t.classList.toggle('active', t.id === `tab-${tab}`));
-  // 埋め込みアプリ (selfcode / Disk Manager / selfEx / VM Manager) のときだけ幅の上限を外す
+  // 埋め込みアプリのときだけ幅の上限を外す
   const contentEl = document.querySelector('.content');
   if (contentEl) {
     contentEl.classList.toggle(
       'embedded-app-active',
-      ['selfcode', 'diskmanager', 'selfex', 'vmmanager'].includes(tab)
+      ['selfcode', 'diskmanager', 'selfex', 'vmmanager', 'easylxd'].includes(tab)
     );
   }
 
@@ -99,6 +98,8 @@ function switchTab(tab) {
     loadSelfexPage();
   } else if (tab === 'vmmanager') {
     loadVMManagerPage();
+  } else if (tab === 'easylxd') {
+    loadEasyLXDPage();
   } else if (tab === 'fleet') {
     loadFleetPage();
   }
@@ -2049,29 +2050,79 @@ function updateSelfcode() {
 }
 
 // --- Easy LXD ---
-async function openEasyLXD() {
+// --- Easy LXD (右ペイン内蔵 / 同一オリジン・同一ポート) ---
+// HTTP (SSE 含む) / ターミナル WebSocket は /easylxd/ 配下で中継するため、
+// 別のポートや Tailscale serve の追加設定なしでそのまま利用できる。
+function showEasyLXDStatus(msg, type) {
+  const el = document.getElementById('easylxd-status');
+  if (!el) return;
+  el.className = type ? `status-msg show ${type}` : 'status-msg';
+  el.textContent = msg || '';
+}
+
+async function loadEasyLXDPage() {
+  const container = document.getElementById('easylxd-container');
+  if (!container) return;
+  container.innerHTML = '<p class="muted">読み込み中<span class="spinner"></span></p>';
+  showEasyLXDStatus('', '');
   try {
     const resp = await fetch('/api/easylxd/status');
-    const data = await resp.json();
-
-    if (data.installed && data.url) {
-      window.open(data.url, '_blank');
-    } else {
-      if (!confirm('Easy LXDはまだインストールされていません。\nインストールしますか？')) return;
-      switchTab('terminal');
-      showStatus('Easy LXDをインストール中...', 'info');
-      setTimeout(() => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          const installCmd = 'curl -fsSL -o /tmp/install-easylxd1.sh https://raw.githubusercontent.com/hirogura/easylxd/main/install-easylxd1.sh && chmod +x /tmp/install-easylxd1.sh && sudo /tmp/install-easylxd1.sh\n';
-          ws.send(JSON.stringify({ type: 'input', data: installCmd }));
-        } else {
-          showStatus('ターミナルに接続できません', 'error');
-        }
-      }, 500);
-    }
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderEasyLXD(data);
   } catch (e) {
-    showStatus(`Easy LXD確認エラー: ${e.message}`, 'error');
+    container.innerHTML = `<p class="muted">状態取得に失敗しました: ${escapeHtml(e.message)}</p>`;
   }
+}
+
+function renderEasyLXD(data) {
+  const container = document.getElementById('easylxd-container');
+  if (!container) return;
+
+  if (!data.installed) {
+    container.innerHTML = `
+      <div class="stat-card" style="margin-bottom:1rem;">
+        <div style="display:flex;align-items:center;gap:0.5rem;">
+          <span style="font-weight:600;">Easy LXD は未インストールです</span>
+          <span class="badge badge-warn">未導入</span>
+        </div>
+        <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
+          Easy LXD (LXD コンテナ管理 UI) をこの PC に導入します。
+          同梱ソースからインストールし、Tailscale の公開ポートは増やしません。
+          インストールはターミナルで実行されるため、進捗やエラーを確認できます。
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-primary" onclick="installEasyLXD()">インストール</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  if (!data.active) {
+    showEasyLXDStatus('Easy LXD サービスが停止しています。起動後に再度お試しください。', 'error');
+  }
+  container.innerHTML = '<iframe src="/easylxd/" class="selfcode-frame" title="Easy LXD"></iframe>';
+}
+
+function installEasyLXD() {
+  if (!confirm('Easy LXD をインストールしますか？\n\n'
+      + '・この cachy-UI に同梱されたソースから導入します\n'
+      + '・公開ポートは追加せず、cachy-UI と同じポートで利用します\n'
+      + '・処理はターミナルで実行されるため、進捗やエラーをその場で確認できます\n'
+      + '・完了後に Easy LXD タブの「更新」を押してください')) return;
+  const cmd = 'sudo env '
+      + 'EASYLXD_LOCAL_SRC="$HOME/workspace/cachyui/cachyui-main/easylxd" '
+      + 'EASYLXD_SKIP_SERVE=1 '
+      + 'bash "$HOME/workspace/cachyui/cachyui-main/easylxd/install-easylxd1.sh"';
+  sendToTerminal(cmd, 'Easy LXD のインストールをターミナルで実行します。エラーが出た場合はその場で対応してください。');
+}
+
+function updateEasyLXD() {
+  if (!confirm('このリポジトリに同梱された Easy LXD ソースをインストール先へ反映しますか？\n\n'
+      + '・node_modules は保持されます\n'
+      + '・反映後に easy-lxd サービスを再起動します')) return;
+  const cmd = 'sudo bash "$HOME/workspace/cachyui/cachyui-main/sync-easylxd.sh"';
+  sendToTerminal(cmd, 'Easy LXD のソースを反映します。完了後に Easy LXD タブの「更新」を押してください。');
 }
 
 // --- VM Manager ---
