@@ -57,9 +57,13 @@ function switchTab(tab) {
   currentTab = tab;
   document.querySelectorAll('.nav-links li').forEach(l => l.classList.toggle('active', l.dataset.tab === tab));
   document.querySelectorAll('.tab-content').forEach(t => t.classList.toggle('active', t.id === `tab-${tab}`));
-  // selfcode のときだけコンテンツ幅の上限を外し、右ペインいっぱいを使う
+  // 埋め込みアプリ (selfcode / Disk Manager) のときだけ幅の上限を外し、右ペインいっぱいを使う
   const contentEl = document.querySelector('.content');
-  if (contentEl) contentEl.classList.toggle('selfcode-active', tab === 'selfcode');
+  if (contentEl) {
+    contentEl.classList.toggle(
+      'embedded-app-active', tab === 'selfcode' || tab === 'diskmanager'
+    );
+  }
 
   // Load data for the tab
   if (tab === 'dashboard') loadDashboard();

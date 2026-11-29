@@ -282,33 +282,36 @@ body.sidebar-collapsed .btn-sidebar {
 .tab-content { display: none; }
 .tab-content.active { display: block; }
 
-/* selfcode 表示中は右ペインいっぱいを使う (幅の上限と余白を外す) */
-.content.selfcode-active {
+/* 埋め込みアプリ (selfcode / Disk Manager) 表示中は右ペインいっぱいを使う */
+.content.embedded-app-active {
   max-width: none;
   padding: 0.5rem 0.8rem;
 }
 
-#tab-selfcode.active {
+#tab-selfcode.active,
+#tab-diskmanager.active {
   display: flex;
   flex-direction: column;
   height: calc(100vh - 1rem);
-  /* ウィンドウが低い場合でもエディタの縦幅を確保する (必要ならページをスクロール) */
+  /* ウィンドウが低い場合でもアプリの縦幅を確保する (必要ならページをスクロール) */
   min-height: 700px;
 }
 
-#tab-selfcode.active .terminal-header {
+#tab-selfcode.active .terminal-header,
+#tab-diskmanager.active .terminal-header {
   margin-bottom: 0.4rem;
 }
 
 /* iframe の親コンテナも flex にして、高さをフレームまで伝播させる */
-#selfcode-container {
+#selfcode-container,
+#diskmanager-container {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
-/* selfcode を右ペインに埋め込むフレーム */
+/* 埋め込みアプリを右ペインに表示するフレーム */
 .selfcode-frame {
   width: 100%;
   flex: 1;
