@@ -101,18 +101,31 @@ remove_stale_pacman_lock() {
 }
 remove_stale_pacman_lock
 
-# --- Check Tailscale is installed ---
+# --- Tailscale: インストール・デーモン起動・ログイン確認 ---
 if ! command -v tailscale &>/dev/null; then
   warn "Tailscale is not installed. Installing now..."
   remove_stale_pacman_lock
   pacman -S --needed --noconfirm tailscale
 fi
 
-# --- Check Tailscale is connected ---
+# パッケージを入れただけでは tailscaled が起動していないことがある。
+# 起動していないと tailscale status も失敗するため、ここで必ず有効化・起動する。
+if command -v systemctl &>/dev/null; then
+  if ! systemctl is-active --quiet tailscaled.service 2>/dev/null; then
+    log "Starting tailscaled.service..."
+    systemctl enable --now tailscaled.service 2>/dev/null || \
+      warn "tailscaled.service の起動に失敗しました。手動で 'sudo systemctl enable --now tailscaled' を実行してください。"
+  fi
+fi
+
+# デーモン起動直後はソケットが用意できるまで少し待つ
+for _ in {1..10}; do
+  tailscale status &>/dev/null && break
+  sleep 1
+done
+
 if ! tailscale status &>/dev/null; then
-  warn "Tailscale is not connected. Please run 'tailscale up' first."
-  warn "After connecting, re-run this script."
-  exit 1
+  err "Tailscale にログインしていません。'sudo tailscale up' でログインしてから、もう一度 setup.sh を実行してください。"
 fi
 
 # --- Install dependencies (CachyOS/pacman) ---

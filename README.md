@@ -98,10 +98,10 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 ### 前提条件
 
 - CachyOS (Limine ブートローダ、`/boot/limine.conf`)
-- Tailscale がインストール済み・接続済み
+- Tailscale (未インストールなら `setup.sh` が pacman で導入し、`tailscaled.service` を起動します。ログイン自体は `sudo tailscale up` が必要)
 
 ```bash
-# Tailscale インストール (未インストールの場合)
+# Tailscale インストール (未インストールの場合。setup.sh が自動で入れる場合は不要)
 sudo pacman -S --needed tailscale
 sudo systemctl enable --now tailscaled
 sudo tailscale up
