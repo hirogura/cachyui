@@ -28,10 +28,10 @@ const TERM_SESSION_KEY = 'cachyui_terminal_session';
 const TERM_SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 // --- Tab Navigation ---
-// 外部ツールタブ (selfEx/EasyLXD/VM Manager/Disk Manager) は別ページを開くだけで
+// 外部ツールタブ (selfEx/EasyLXD/VM Manager) は別ページを開くだけで
 // 対応する tab-xxx セクションが存在しないため、汎用リスナー・switchTabから除外する。
-// selfcode は cachy-UI と同一オリジンで右ペインに埋め込むため除外しない。
-const EXTERNAL_TABS = new Set(['selfex', 'easylxd', 'vmmanager', 'diskmanager']);
+// selfcode / Disk Manager は cachy-UI と同一オリジンで右ペインに埋め込むため除外しない。
+const EXTERNAL_TABS = new Set(['selfex', 'easylxd', 'vmmanager']);
 document.querySelectorAll('.nav-links li').forEach(li => {
   li.addEventListener('click', () => {
     if (EXTERNAL_TABS.has(li.dataset.tab)) return;
@@ -88,6 +88,8 @@ function switchTab(tab) {
     loadRemoteDesktopPage();
   } else if (tab === 'selfcode') {
     loadSelfcodePage();
+  } else if (tab === 'diskmanager') {
+    loadDiskManagerPage();
   } else if (tab === 'fleet') {
     loadFleetPage();
   }
@@ -2468,32 +2470,70 @@ function bindRemoteDesktopInput(canvas, session) {
 }
 
 // --- Disk Manager ---
-async function openDiskManager() {
+// --- Disk Manager (右ペイン内蔵 / 同一オリジン・同一ポート) ---
+// HTTP (SSE 含む) は cachy-UI が /diskmanager/ 配下で中継するため、
+// 別のポートや Tailscale serve の追加設定なしでそのまま利用できる。
+function showDiskManagerStatus(msg, type) {
+  const el = document.getElementById('diskmanager-status');
+  if (!el) return;
+  el.className = type ? `status-msg show ${type}` : 'status-msg';
+  el.textContent = msg || '';
+}
+
+async function loadDiskManagerPage() {
+  const container = document.getElementById('diskmanager-container');
+  if (!container) return;
+  container.innerHTML = '<p class="muted">読み込み中<span class="spinner"></span></p>';
+  showDiskManagerStatus('', '');
   try {
     const resp = await fetch('/api/diskmanager/status');
-    const data = await resp.json();
-
-    if (data.installed && data.url) {
-      window.open(data.url, '_blank');
-    } else if (data.installed) {
-      switchTab('terminal');
-      showStatus('Disk Managerはインストール済みです。URLを取得できませんでした。', 'info');
-    } else {
-      if (!confirm('Disk Managerはまだインストールされていません。\nインストールしますか？')) return;
-      switchTab('terminal');
-      showStatus('Disk Managerをインストール中... ターミナルで進捗を確認できます。', 'info');
-      setTimeout(() => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          const installCmd = 'sudo wget -O /tmp/diskmanager-install.sh https://raw.githubusercontent.com/hirogura/diskmanager/main/install.sh && sudo bash /tmp/diskmanager-install.sh\n';
-          ws.send(JSON.stringify({ type: 'input', data: installCmd }));
-        } else {
-          showStatus('ターミナルに接続できません', 'error');
-        }
-      }, 500);
-    }
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderDiskManager(data);
   } catch (e) {
-    showStatus(`Disk Manager確認エラー: ${e.message}`, 'error');
+    container.innerHTML = `<p class="muted">状態取得に失敗しました: ${escapeHtml(e.message)}</p>`;
   }
+}
+
+function renderDiskManager(data) {
+  const container = document.getElementById('diskmanager-container');
+  if (!container) return;
+
+  if (!data.installed) {
+    container.innerHTML = `
+      <div class="stat-card" style="margin-bottom:1rem;">
+        <div style="display:flex;align-items:center;gap:0.5rem;">
+          <span style="font-weight:600;">Disk Manager は未インストールです</span>
+          <span class="badge badge-warn">未導入</span>
+        </div>
+        <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
+          Disk Manager (パーティション操作・S.M.A.R.T.・クローン/レスキューなど) をこの PC に導入します。
+          同梱ソースからインストールし、Tailscale の公開ポートは増やしません。
+          インストールはターミナルで実行されるため、進捗やエラーを確認できます。
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-primary" onclick="installDiskManager()">インストール</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  if (!data.active) {
+    showDiskManagerStatus('Disk Manager サービスが停止しています。起動後に再度お試しください。', 'error');
+  }
+  container.innerHTML = '<iframe src="/diskmanager/" class="selfcode-frame" title="Disk Manager"></iframe>';
+}
+
+function installDiskManager() {
+  if (!confirm('Disk Manager をインストールしますか？\n\n'
+      + '・この cachy-UI に同梱されたソースから導入します\n'
+      + '・公開ポートは追加せず、cachy-UI と同じポートで利用します\n'
+      + '・処理はターミナルで実行されるため、進捗やエラーをその場で確認できます\n'
+      + '・完了後に Disk Manager タブの「更新」を押してください')) return;
+  const cmd = 'DISKMANAGER_LOCAL_SRC="$HOME/workspace/cachyui/cachyui-main/diskmanager" '
+      + 'DISKMANAGER_SKIP_SERVE=1 '
+      + 'bash "$HOME/workspace/cachyui/cachyui-main/diskmanager/install.sh"';
+  sendToTerminal(cmd, 'Disk Manager のインストールをターミナルで実行します。エラーが出た場合はその場で対応してください。');
 }
 
 // --- Backup / Restore ---

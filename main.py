@@ -36,7 +36,13 @@ from pathlib import Path
 import psutil
 import websockets
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -1823,6 +1829,15 @@ SELFCODE_UPSTREAM = f"http://127.0.0.1:{SELFCODE_PORT}"
 SELFCODE_PREFIX = "/selfcode"
 # インストールはターミナルから同梱スクリプトを実行する (進捗・エラーを確認できるようにするため)
 
+# --- Disk Manager: 別ポートを公開せず cachy-UI と同一オリジンで右ペインに埋め込む ---
+DISKMANAGER_PORT = int(os.environ.get("DISKMANAGER_PORT", "3361"))
+DISKMANAGER_DIR = (
+    Path(get_primary_user()[1]) / "workspace" / "diskmanager" / "diskmanager-main"
+)
+DISKMANAGER_LEGACY_DIR = Path("/opt/diskmanager")
+DISKMANAGER_UPSTREAM = f"http://127.0.0.1:{DISKMANAGER_PORT}"
+DISKMANAGER_PREFIX = "/diskmanager"
+
 
 class _SelfcodeNoRedirect(urllib.request.HTTPRedirectHandler):
     """アップストリームのリダイレクトはそのままクライアントへ渡す。"""
@@ -1840,6 +1855,14 @@ _SELFCODE_OPENER = urllib.request.build_opener(_SelfcodeNoRedirect)
 _SELFCODE_URL_RE = re.compile(
     r'(["\'`])/((?:api/|css/|js/|xterm|monaco|sw\.js|terminal\?)[^"\'`]*)'
 )
+
+
+def _response_header(headers: dict, name: str, default: str = "") -> str:
+    """HTTP ヘッダ名の大文字小文字を区別せず取得する。"""
+    for key, value in headers.items():
+        if key.lower() == name.lower():
+            return value
+    return default
 
 
 def _rewrite_selfcode_body(content_type: str, raw: bytes) -> bytes:
@@ -1862,6 +1885,38 @@ def _rewrite_selfcode_body(content_type: str, raw: bytes) -> bytes:
     )
     text = _SELFCODE_URL_RE.sub(
         lambda m: f'{m.group(1)}{SELFCODE_PREFIX}/{m.group(2)}', text
+    )
+    return text.encode("utf-8") if text != original else raw
+
+
+# Disk Manager は '/api/...' の他に '/app.js' などの絶対パスを使う。
+# ファイルパスを表す文字列 ('/dev/', '/mnt/' など) は書き換えない。
+_DISKMANAGER_URL_RE = re.compile(
+    r'(["\'`])/((?:api/|app\.css|app\.js|pane\.css|pane\.js|favicon\.svg)[^"\'`]*)'
+)
+
+
+def _rewrite_diskmanager_body(content_type: str, raw: bytes) -> bytes:
+    if not any(t in content_type for t in ("text/html", "javascript", "text/css")):
+        return raw
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw
+    original = text
+    text = text.replace(
+        "frame.src = '/' + page + '.html'",
+        f"frame.src = '{DISKMANAGER_PREFIX}/' + page + '.html'",
+    )
+    text = text.replace(
+        "location.replace('/#' + name)",
+        f"location.replace('{DISKMANAGER_PREFIX}/#' + name)",
+    )
+    text = text.replace(
+        "location.href='/'", f"location.href='{DISKMANAGER_PREFIX}/'"
+    )
+    text = _DISKMANAGER_URL_RE.sub(
+        lambda m: f"{m.group(1)}{DISKMANAGER_PREFIX}/{m.group(2)}", text
     )
     return text.encode("utf-8") if text != original else raw
 
@@ -1920,7 +1975,7 @@ async def selfcode_proxy(request: Request, asset_path: str):
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"selfcode に接続できません: {exc}")
 
-    content_type = resp_headers.get("Content-Type", "")
+    content_type = _response_header(resp_headers, "Content-Type")
     raw = _rewrite_selfcode_body(content_type, raw)
     excluded = {
         "content-length", "transfer-encoding", "connection",
@@ -1929,7 +1984,7 @@ async def selfcode_proxy(request: Request, asset_path: str):
     out_headers = {
         k: v for k, v in resp_headers.items() if k.lower() not in excluded
     }
-    location = resp_headers.get("Location")
+    location = _response_header(resp_headers, "Location")
     if location:
         out_headers["Location"] = (
             SELFCODE_PREFIX + location if location.startswith("/") else location
@@ -2043,24 +2098,114 @@ async def vmmanager_status():
 
 @app.get("/api/diskmanager/status")
 async def diskmanager_status():
-    """Check if Disk Manager is installed and return its URL."""
+    """インストール状態と、同一オリジンでの表示 URL を返す。"""
     svc = await run_cmd("systemctl is-enabled diskmanager 2>/dev/null", timeout=5)
-    dir_check = await run_cmd("test -d /opt/diskmanager", timeout=5)
-    installed = svc["returncode"] == 0 or dir_check["returncode"] == 0
-
-    url = None
+    checks = await asyncio.gather(*[
+        run_cmd(f"test -d {shlex.quote(str(path))}", timeout=5)
+        for path in (DISKMANAGER_DIR, DISKMANAGER_LEGACY_DIR)
+    ])
+    installed = svc["returncode"] == 0 or any(r["returncode"] == 0 for r in checks)
+    active = False
     if installed:
-        ts = await run_cmd("tailscale status --json 2>/dev/null", timeout=5)
-        try:
-            data = json.loads(ts["stdout"])
-            dns = data.get("Self", {}).get("DNSName", "")
-            if dns:
-                hostname = dns.rstrip(".")
-                url = f"https://{hostname}:3361/"
-        except (json.JSONDecodeError, KeyError):
-            pass
+        state = await run_cmd("systemctl is-active diskmanager 2>/dev/null", timeout=5)
+        active = state["returncode"] == 0
+    return {
+        "installed": installed,
+        "active": active,
+        "url": f"{DISKMANAGER_PREFIX}/" if installed else None,
+    }
 
-    return {"installed": installed, "url": url}
+
+@app.get(DISKMANAGER_PREFIX)
+async def diskmanager_root_redirect():
+    return RedirectResponse(url=f"{DISKMANAGER_PREFIX}/")
+
+
+@app.api_route(
+    DISKMANAGER_PREFIX + "/{asset_path:path}",
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"],
+)
+async def diskmanager_proxy(request: Request, asset_path: str):
+    """Disk Manager を cachy-UI と同一オリジン・同一ポートで中継する。
+
+    /api/log-stream は SSE なのでストリーミングのまま転送する。
+    """
+    target = f"{DISKMANAGER_UPSTREAM}/{asset_path}"
+    if request.url.query:
+        target += "?" + request.url.query
+    body = await request.body()
+    headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k.lower() not in ("host", "content-length", "connection", "accept-encoding")
+    }
+    headers["Accept-Encoding"] = "identity"
+    upstream = urllib.request.Request(
+        target, data=body if body else None, headers=headers, method=request.method
+    )
+    try:
+        resp = await asyncio.to_thread(
+            lambda: _SELFCODE_OPENER.open(upstream, timeout=30)
+        )
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        resp_headers = dict(exc.headers.items())
+        content_type = _response_header(resp_headers, "Content-Type")
+        raw = _rewrite_diskmanager_body(content_type, raw)
+        excluded = {
+            "content-length", "transfer-encoding", "connection",
+            "content-encoding", "etag", "content-type", "location",
+        }
+        out_headers = {
+            k: v for k, v in resp_headers.items() if k.lower() not in excluded
+        }
+        out_headers["Cache-Control"] = "no-store"
+        return Response(
+            content=raw,
+            status_code=exc.code,
+            headers=out_headers,
+            media_type=content_type or None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Disk Manager に接続できません: {exc}")
+
+    resp_headers = dict(resp.headers.items())
+    content_type = _response_header(resp_headers, "Content-Type")
+    excluded = {
+        "content-length", "transfer-encoding", "connection",
+        "content-encoding", "etag", "content-type", "location",
+    }
+    out_headers = {
+        k: v for k, v in resp_headers.items() if k.lower() not in excluded
+    }
+    out_headers["Cache-Control"] = "no-cache"
+
+    if content_type.startswith("text/event-stream"):
+
+        def _stream():
+            try:
+                while True:
+                    chunk = resp.read(4096)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                resp.close()
+
+        return StreamingResponse(
+            _stream(), status_code=resp.status, headers=out_headers,
+            media_type=content_type or "text/event-stream",
+        )
+
+    raw = resp.read()
+    resp.close()
+    raw = _rewrite_diskmanager_body(content_type, raw)
+    return Response(
+        content=raw,
+        status_code=resp.status,
+        headers=out_headers,
+        media_type=content_type or None,
+    )
 
 
 # ============================================================
