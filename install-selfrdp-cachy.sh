@@ -14,8 +14,20 @@
 # =============================================================================
 set -Eeuo pipefail
 
-SR_DIR="/opt/selfrdp"
-SR_REPO="https://github.com/hirogura/selfrdp.git"
+# インストール先はプライマリユーザーのホーム配下の専用 workspace にする。
+# ソースは cachy-UI に同梱されたものを使い、外部リポジトリから取得しない。
+PRIMARY_USER=$(getent passwd 1000 | cut -d: -f1 2>/dev/null || echo "")
+if [[ -z "$PRIMARY_USER" && -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
+  PRIMARY_USER="$SUDO_USER"
+fi
+if [[ -n "$PRIMARY_USER" ]]; then
+  TARGET_HOME=$(getent passwd "$PRIMARY_USER" | cut -d: -f6)
+else
+  TARGET_HOME="${SUDO_USER:+$(getent passwd "$SUDO_USER" | cut -d: -f6)}"
+  TARGET_HOME="${TARGET_HOME:-$HOME}"
+fi
+SR_DIR="$TARGET_HOME/workspace/selfrdp/selfrdp-main"
+SR_SRC="$TARGET_HOME/workspace/cachyui/cachyui-main/selfrdp"
 SR_DATA_DIR="/opt/selfrdp-data"
 DGW_CFG_DIR="/etc/devolutions-gateway"
 DGW_PORT="7171"
@@ -58,16 +70,11 @@ if (( ${#MISSING[@]} > 0 )); then
   pacman -S --needed --noconfirm "${MISSING[@]}"
 fi
 
-# SelfRDP 本体 (IronRDP WASM アセット / 制御 API) を取得する
+# SelfRDP 本体 (IronRDP WASM アセット / 制御 API) を同梱ソースから配置する
 log "SelfRDP $SR_VERSION を $SR_DIR に配置します"
-if [[ -d "$SR_DIR/.git" ]]; then
-  git config --system --get-all safe.directory 2>/dev/null | grep -qxF "$SR_DIR" \
-    || git config --system --add safe.directory "$SR_DIR" 2>/dev/null || true
-  git -C "$SR_DIR" pull --ff-only
-else
-  [[ ! -e "$SR_DIR" ]] || die "$SR_DIR が既に存在します (git リポジトリではありません)"
-  git clone --depth 1 "$SR_REPO" "$SR_DIR"
-fi
+[[ -f "$SR_SRC/selfrdp-control.py" ]] || die "同梱ソースが見つかりません: $SR_SRC"
+mkdir -p "$SR_DIR"
+cp -a "$SR_SRC/." "$SR_DIR/"
 for f in selfrdp-control.py iron-assets/index.html iron-assets/pkg/ironrdp_web.js iron-assets/pkg/ironrdp_web_bg.wasm; do
   [[ -f "$SR_DIR/$f" ]] || die "$SR_DIR/$f が見つかりません"
 done

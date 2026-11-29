@@ -86,13 +86,13 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 - [vmmanager (Ubuntu/CachyOS共通)](https://github.com/hirogura/vmmanager.git) — `~/workspace/vmmanager/vmmanager-main`, `:8090`。ソースと noVNC は `cachyui-main/vmmanager/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。cachy-UI からのアクセスは `:8090` を公開せず `/vmmanager/` プロキシ経由。旧 `/opt/vm-manage` もインストール済みとして扱う
 - [Ventoy-UI](https://github.com/hirogura/ventoy-ui.git) — `/opt/ventoy-ui`, `:3363` (「アプリ/設定」から導入)
 
-selfcode / Disk Manager / selfEx / VM Manager / Easy LXD のソースをこのリポジトリ側で修正した場合は、cachy-UI のアップデート (`setup.sh`) 実行時に同梱ソースがインストール先へ自動同期され、各サービスが再起動します（`git pull` 後のセルフアップデートにも適用されます）。個別に反映したい場合は各タブの「アップデート」ボタンを使ってください (`sync-selfcode.sh` / `sync-diskmanager.sh` / `sync-selfex.sh` / `sync-vmmanager.sh` / `sync-easylxd.sh` をターミナル実行)。`node_modules` / `venv` / `logs` / 生成された設定・シークレットは保持され、外部リポジトリへの取得は行いません。
+selfcode / Disk Manager / selfEx / VM Manager / Easy LXD / SelfRDP のソースをこのリポジトリ側で修正した場合は、cachy-UI のアップデート (`setup.sh`) 実行時に同梱ソースがインストール先へ自動同期され、各サービスが再起動します（`git pull` 後のセルフアップデートにも適用されます）。個別に反映したい場合は各タブの「アップデート」ボタンを使ってください (`sync-selfcode.sh` / `sync-diskmanager.sh` / `sync-selfex.sh` / `sync-vmmanager.sh` / `sync-easylxd.sh` / `sync-selfrdp.sh` をターミナル実行)。`node_modules` / `venv` / `logs` / 生成された設定・シークレットは保持され、外部リポジトリへの取得は行いません。
 
 各アプリ本体に上位リポジトリから最新版を取得する「アップデート」ボタンがありましたが、別タブで開いたときも含めて cachy-UI 側のボタンと競合しないよう、プロキシ配信時に非表示にしています。更新は必ず cachy-UI の各タブの「アップデート」または cachy-UI 自体のアップデートから行ってください。
 
 ### リモートデスクトップ (SelfRDP 内蔵) について
 
-- [SelfRDP](https://github.com/hirogura/selfrdp.git) の IronRDP (Rust → WebAssembly) クライアントと Devolutions Gateway を `/opt/selfrdp` に導入します。インストールは `[install-selfrdp-cachy.sh](install-selfrdp-cachy.sh)` が行い、未導入時に画面の「インストール」ボタンからターミナルで実行されます。
+- [SelfRDP](https://github.com/hirogura/selfrdp.git) の IronRDP (Rust → WebAssembly) クライアントと Devolutions Gateway を `~/workspace/selfrdp/selfrdp-main` に導入します。ソースは `cachyui-main/selfrdp/` に同梱しており、`[install-selfrdp-cachy.sh](install-selfrdp-cachy.sh)` が同梱ソースを配置します (SelfRDP リポジトリからは取得しません)。未導入時に画面の「インストール」ボタンからターミナルで実行されます。Devolutions Gateway 本体のバイナリだけは公式リリースから取得します。旧 `/opt/selfrdp` もインストール済みとして扱います。
 - 接続先は **この PC の 127.0.0.1:3389 固定**です。ホスト名や接続方式は UI に出しません (方式は自動判定、描画は軽量化固定)。表示サイズは「縮小して全体表示」(既定・比率維持で拡大なし) / 「ウィンドウに合わせる」 / 「原寸大」から選べます。解像度・表示サイズの選択はブラウザ内に保持されます。
 - ユーザー名とパスワードはこの PC のログイン情報 (KRDP の認証) です。パスワード欄は任意ですが、KRDP が認証を要求する環境では正しいパスワードが必要です。誤ると `disconnect provider ultimatum` (認証失敗) で切断されます。
 - 「パスワードを保存」をチェックすると、**認証成功後だけ**ブラウザの localStorage に保持します。git リポジトリやサーバー上のファイルには保存しないため `git push` 対象外です (チェックを外して接続すると保存分は削除されます)。

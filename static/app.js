@@ -2390,7 +2390,7 @@ function renderRemoteDesktop(data) {
 
 function installRemoteDesktop() {
   if (!confirm('SelfRDP をこの PC にインストールしますか？\n\n'
-      + '・Devolutions Gateway と IronRDP WASM クライアントを /opt/selfrdp に導入します\n'
+      + '・Devolutions Gateway と IronRDP WASM クライアントを ~/workspace/selfrdp/selfrdp-main に導入します\n'
       + '・接続先はこの PC (127.0.0.1:3389) 固定です\n'
       + '・Tailscale Serve の公開ポートは作らず、cachy-UI (3355) 経由だけで利用します\n'
       + '・処理はターミナルで実行されます。完了後に「更新」を押してください。')) return;
