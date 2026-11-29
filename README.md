@@ -86,7 +86,7 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 - [vmmanager (Ubuntu/CachyOS共通)](https://github.com/hirogura/vmmanager.git) — `~/workspace/vmmanager/vmmanager-main`, `:8090`。ソースと noVNC は `cachyui-main/vmmanager/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。cachy-UI からのアクセスは `:8090` を公開せず `/vmmanager/` プロキシ経由。旧 `/opt/vm-manage` もインストール済みとして扱う
 - [Ventoy-UI](https://github.com/hirogura/ventoy-ui.git) — `~/workspace/ventoyui/ventoyui-main`, `:3363`。ソースは `cachyui-main/ventoyui/` に同梱しており、「アプリ/設定」から同梱ソースを配置して導入します。アプリは別タブで開きます
 
-selfcode / Disk Manager / selfEx / VM Manager / Easy LXD / SelfRDP のソースをこのリポジトリ側で修正した場合は、cachy-UI のアップデート (`setup.sh`) 実行時に同梱ソースがインストール先へ自動同期され、各サービスが再起動します（`git pull` 後のセルフアップデートにも適用されます）。個別に反映したい場合は各タブの「アップデート」ボタンを使ってください (`sync-selfcode.sh` / `sync-diskmanager.sh` / `sync-selfex.sh` / `sync-vmmanager.sh` / `sync-easylxd.sh` / `sync-selfrdp.sh` をターミナル実行)。`node_modules` / `venv` / `logs` / 生成された設定・シークレットは保持され、外部リポジトリへの取得は行いません。
+selfcode / Disk Manager / selfEx / VM Manager / Easy LXD / SelfRDP / Ventoy-UI のソースをこのリポジトリ側で修正した場合は、cachy-UI のアップデート (`setup.sh`) 実行時に同梱ソースがインストール先へ自動同期され、各サービスが再起動します（`git pull` 後のセルフアップデートにも適用されます）。個別に反映したい場合は各タブの「アップデート」ボタンを使ってください (`sync-selfcode.sh` / `sync-diskmanager.sh` / `sync-selfex.sh` / `sync-vmmanager.sh` / `sync-easylxd.sh` / `sync-selfrdp.sh` / `sync-ventoyui.sh` をターミナル実行)。Ventoy-UI 本体の「同梱ソースからアップデート」ボタンも `git pull` ではなく同梱ソースのコピーを行うようになりました。`node_modules` / `venv` / `logs` / 生成された設定・シークレットは保持され、外部リポジトリへの取得は行いません。
 
 各アプリ本体に上位リポジトリから最新版を取得する「アップデート」ボタンがありましたが、別タブで開いたときも含めて cachy-UI 側のボタンと競合しないよう、プロキシ配信時に非表示にしています。更新は必ず cachy-UI の各タブの「アップデート」または cachy-UI 自体のアップデートから行ってください。
 

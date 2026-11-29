@@ -10,6 +10,7 @@
 import glob
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -1962,10 +1963,41 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write(f"{self.address_string()} {fmt % args}\n")
 
 
+def _bundled_source_dir() -> Path:
+    """cachy-UI に同梱された Ventoy-UI ソースのディレクトリを返す。"""
+    try:
+        home = pwd.getpwuid(1000).pw_dir
+    except KeyError:
+        home = str(Path.home())
+    return Path(home) / "workspace" / "cachyui" / "cachyui-main" / "ventoyui"
+
+
 def self_update_task():
-    rc = run_streaming(["git", "-C", str(BASE_DIR), "pull", "--ff-only"])
-    if rc != 0:
-        task_log("git pull に失敗しました。リモート未設定の場合は手動で git pull してください。")
+    """外部リポジトリに取得せず、cachy-UI 同梱のソースから更新する。"""
+    src = _bundled_source_dir()
+    if not (src / "app.py").is_file():
+        task_log(f"同梱ソースが見つかりません: {src}")
+        task_finish(1)
+        return
+
+    rc = 0
+    try:
+        shutil.copytree(src, BASE_DIR, dirs_exist_ok=True)
+        task_log(f"同梱ソースを反映しました: {src} -> {BASE_DIR}")
+
+        # systemd ユニットのパスも現在のインストール先に合わせて更新する
+        unit_src = src / "ventoy-ui.service"
+        unit_dst = Path("/etc/systemd/system/ventoy-ui.service")
+        if unit_src.is_file() and unit_dst.parent.is_dir():
+            unit_text = unit_src.read_text(encoding="utf-8").replace(
+                "__VENTOYUI_DIR__", str(BASE_DIR)
+            )
+            unit_dst.write_text(unit_text, encoding="utf-8")
+            subprocess.run(["systemctl", "daemon-reload"], capture_output=True, text=True)
+            task_log("systemd ユニットを更新しました")
+    except Exception as exc:  # noqa: BLE001
+        task_log(f"更新に失敗しました: {exc}")
+        rc = 1
     task_finish(rc)
 
 

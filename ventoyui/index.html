@@ -155,9 +155,9 @@
 
 <div class="card">
   <h2>管理</h2>
-  <button onclick="updateSelf()">GitHubからアップデート</button>
+  <button onclick="updateSelf()">同梱ソースからアップデート</button>
   <button onclick="restartApp()">Ventoy-UIの再起動</button>
-  <p class="muted">アップデートは <code>git pull</code> を実行します (リポジトリをプッシュ後に有効)。再起動は systemd (ventoy-ui.service) 経由を試み、失敗時はプロセスを再実行します。</p>
+  <p class="muted">アップデートは cachy-UI リポジトリに同梱されたソースをコピーして反映します (外部リポジトリへは取得しません)。反映後に自動再起動は行いませんので、必要なら「Ventoy-UIの再起動」を押してください。</p>
 </div>
 
 <script>
