@@ -88,6 +88,8 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 
 selfcode / Disk Manager / selfEx / VM Manager / Easy LXD のソースをこのリポジトリ側で修正した場合は、cachy-UI のアップデート (`setup.sh`) 実行時に同梱ソースがインストール先へ自動同期され、各サービスが再起動します（`git pull` 後のセルフアップデートにも適用されます）。個別に反映したい場合は各タブの「アップデート」ボタンを使ってください (`sync-selfcode.sh` / `sync-diskmanager.sh` / `sync-selfex.sh` / `sync-vmmanager.sh` / `sync-easylxd.sh` をターミナル実行)。`node_modules` / `venv` / `logs` / 生成された設定・シークレットは保持され、外部リポジトリへの取得は行いません。
 
+各アプリ本体に上位リポジトリから最新版を取得する「アップデート」ボタンがありましたが、別タブで開いたときも含めて cachy-UI 側のボタンと競合しないよう、プロキシ配信時に非表示にしています。更新は必ず cachy-UI の各タブの「アップデート」または cachy-UI 自体のアップデートから行ってください。
+
 ### リモートデスクトップ (SelfRDP 内蔵) について
 
 - [SelfRDP](https://github.com/hirogura/selfrdp.git) の IronRDP (Rust → WebAssembly) クライアントと Devolutions Gateway を `/opt/selfrdp` に導入します。インストールは `[install-selfrdp-cachy.sh](install-selfrdp-cachy.sh)` が行い、未導入時に画面の「インストール」ボタンからターミナルで実行されます。

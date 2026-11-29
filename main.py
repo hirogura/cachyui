@@ -2016,6 +2016,17 @@ def _response_header(headers: dict, name: str, default: str = "") -> str:
     return default
 
 
+def _hide_app_update_button(text: str, css: str) -> str:
+    """アプリ自身の更新ボタンを隠す (cachy-UI 側のアップデートに統一するため)。
+
+    要素そのものを削除すると JS の getElementById が壊れることがあるため CSS で隠す。
+    """
+    if "</head>" not in text or "data-cachyui-hide-update" in text:
+        return text
+    style = f'<style data-cachyui-hide-update>{css}</style>'
+    return text.replace("</head>", style + "</head>", 1)
+
+
 def _rewrite_selfcode_body(content_type: str, raw: bytes) -> bytes:
     """selfcode の URL を /selfcode/ 配下に書き換えて同一オリジンで動かす。
 
@@ -2028,6 +2039,8 @@ def _rewrite_selfcode_body(content_type: str, raw: bytes) -> bytes:
     except UnicodeDecodeError:
         return raw
     original = text
+    if "text/html" in content_type:
+        text = _hide_app_update_button(text, "#btn-update { display:none !important; }")
     # Service Worker はスクリプトのある /selfcode/ 配下で登録する必要がある
     text = text.replace(
         '.register("/sw.js", { scope: "/" })',
@@ -2055,6 +2068,10 @@ def _rewrite_diskmanager_body(content_type: str, raw: bytes) -> bytes:
     except UnicodeDecodeError:
         return raw
     original = text
+    if "text/html" in content_type:
+        text = _hide_app_update_button(
+            text, '[data-page="update"] { display:none !important; }'
+        )
     text = text.replace(
         "frame.src = '/' + page + '.html'",
         f"frame.src = '{DISKMANAGER_PREFIX}/' + page + '.html'",
@@ -2084,6 +2101,8 @@ def _rewrite_selfex_body(content_type: str, raw: bytes) -> bytes:
     except UnicodeDecodeError:
         return raw
     original = text
+    if "text/html" in content_type:
+        text = _hide_app_update_button(text, "#btn-update { display:none !important; }")
     # ターミナルの WebSocket URL は location.host を使って組み立てられる
     text = text.replace(
         "location.host}/ws/terminal?", f"location.host}}{SELFEX_PREFIX}/ws/terminal?"
@@ -2116,6 +2135,10 @@ def _rewrite_vmmanager_body(content_type: str, raw: bytes) -> bytes:
     except UnicodeDecodeError:
         return raw
     original = text
+    if "text/html" in content_type:
+        text = _hide_app_update_button(
+            text, "#btn-server-update { display:none !important; }"
+        )
     # WebSocket URL は location.host を使って組み立てられるため個別に対応する
     text = text.replace(
         "location.host}/ws/ssh/", f"location.host}}{VMMANAGER_PREFIX}/ws/ssh/"
@@ -2149,6 +2172,10 @@ def _rewrite_easylxd_body(content_type: str, raw: bytes) -> bytes:
     except UnicodeDecodeError:
         return raw
     original = text
+    if "text/html" in content_type:
+        text = _hide_app_update_button(
+            text, "#serverUpdateBtn { display:none !important; }"
+        )
     text = text.replace(
         "location.host}/ws/terminal?", f"location.host}}{EASYLXD_PREFIX}/ws/terminal?"
     )
