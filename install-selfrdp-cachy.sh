@@ -7,7 +7,7 @@
 #   - 接続先はこの PC (127.0.0.1:3389) 固定
 #   - Devolutions Gateway は 7171、SelfRDP 制御 API は 7172 のループバックのみ
 #   - Tailscale Serve の公開ポートは作らない。WASM 配信と Gateway 中継は
-#     cachy-UI (5555) が行うため、ブラウザから見えるポートは 5555 のまま
+#     cachy-UI (3355) が行うため、ブラウザから見えるポートは 3355 のまま
 #
 #   実行場所: cachy-UI を稼働させている PC (root)
 #   使い方:   sudo bash ~/workspace/cachyui/cachyui-main/install-selfrdp-cachy.sh
@@ -187,7 +187,7 @@ cat <<EOF
 ==================== SelfRDP $SR_VERSION (cachy-UI 内蔵) 完了 ====================
   利用方法   : cachy-UI サイドバーの「リモートデスクトップ」
   接続先     : この PC (127.0.0.1:3389) 固定
-  公開ポート : なし (cachy-UI の 5555 経由のみ。tailscale serve は未変更)
+  公開ポート : なし (cachy-UI の 3355 経由のみ。tailscale serve は未変更)
   内部ポート : Gateway $DGW_PORT / 制御 API $SR_API_PORT (どちらも loopback のみ)
 
   RDP サーバー (krdp など) がこの PC で待受していないと接続できません。

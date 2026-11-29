@@ -2728,7 +2728,7 @@ async def diskmanager_proxy(request: Request, asset_path: str):
 # ============================================================
 # SelfRDP (https://github.com/hirogura/selfrdp.git) の IronRDP WASM クライアントと
 # Devolutions Gateway をこの PC 専用 (接続先 127.0.0.1:3389) で動かす。
-# ブラウザからは cachy-UI の 5555 番だけを見せ、WASM ファイルの配信と
+# ブラウザからは cachy-UI の 3355 番だけを見せ、WASM ファイルの配信と
 # Gateway への WebSocket 中継を cachy-UI が行うため、公開ポートは増やさない。
 # SelfRDP 本体は 7171 (Gateway) / 7172 (制御 API) のループバックのみで動作する。
 SELFRDP_DIR = Path(get_primary_user()[1]) / "workspace" / "selfrdp" / "selfrdp-main"
@@ -6483,7 +6483,7 @@ async def apps_shortcuts_create(req: Request):
 # 個人情報などのデータは git ワークスペース外 (~/workspace/cachyui/cachyui-data) に保存する。
 DATA_DIR = Path(get_primary_user()[1]) / "workspace" / "cachyui" / "cachyui-data"
 FLEET_PINS_FILE = DATA_DIR / "cachyui_fleet_pins.json"
-CACHYUI_SERVE_PORT = 5555
+CACHYUI_SERVE_PORT = 3355
 _SSL_UNVERIFIED = ssl._create_unverified_context()
 _FQDN_RE = re.compile(
     r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$"
@@ -6641,7 +6641,7 @@ async def fleet_detect():
     """Detect cachy-UI instances running in the Tailnet.
 
     Lists all online peers (plus this host), probes their cachy-UI
-    (https://<node>:5555) and collects live stats from reachable ones.
+    (https://<node>:3355) and collects live stats from reachable ones.
     """
     ts = await run_cmd("tailscale status --json", timeout=10)
     if ts["returncode"] != 0:
@@ -6731,6 +6731,6 @@ if __name__ == "__main__":
     uvicorn.run(
         "main:app",
         host="127.0.0.1",
-        port=5555,
+        port=3355,
         log_level="info",
     )

@@ -80,7 +80,7 @@ fi
 # --- Remove Tailscale serve config ---
 if command -v tailscale &>/dev/null; then
   log "Removing Tailscale serve configuration..."
-  tailscale serve --https=5555 --bg off 2>/dev/null || true
+  tailscale serve --https=3355 --bg off 2>/dev/null || true
 fi
 
 # --- Remove sudoers ---
@@ -119,7 +119,7 @@ echo -e "    - Systemd service: cachyui.service"
 echo -e "    - Sudoers: $SUDOERS_FILE"
 echo -e "    - Application: $APP_DIR"
 echo -e "    - User: $APP_USER"
-echo -e "    - Tailscale serve: HTTPS:5555"
+echo -e "    - Tailscale serve: HTTPS:3355"
 echo ""
 echo -e "  ${YELLOW}Kept:${NC}      $DATA_DIR (個人情報などのデータは保持されます)"
 echo ""

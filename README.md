@@ -7,7 +7,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 
 ## v4.0.0 の主な変更点
 
-- **公開ポートを 5555 に統一**しました（v3.x は 3355）。
+- **公開ポートは v3.x と同じ 3355 に戻しました**。同梱アプリは cachy-UI と同じポート経由で利用します。
 - **連携アプリのソースをすべてこのリポジトリに同梱**し、各アプリのリポジトリからの取得を廃止しました（selfcode / Disk Manager / selfEx / VM Manager（noVNC 含む）/ Easy LXD / SelfRDP / Ventoy-UI）。
 - selfcode / Disk Manager / selfEx / VM Manager / Easy LXD は **右ペインの専用ページに埋め込み表示**します。HTTP / SSE / WebSocket は cachy-UI の `/<app>/` プロキシ経由で中継するため、**別の公開ポートは不要**です。
 - インストール／アップデートは同梱ソースから行い、各アプリ内の上流リポジトリから取得する更新ボタンは隠しました。
@@ -28,7 +28,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 | Timeshift | あり (rsync/btrfs) | なし (snapper があるため当面外す) |
 | 連携アプリ導入先 | Ubuntu版リポジトリ | このリポジトリに同梱 (外部リポジトリから取得しません) |
 | インストール先 | `/opt/servui` / `servui` ユーザー / `servui.service` | `~/workspace/cachyui/cachyui-main` / プライマリユーザー所有 / `cachyui.service` |
-| ポート | 3355 | **5555**。同梱アプリは cachy-UI と同じポート経由 (3329 / 3339 / 3361 / 3362 / 3363 / 3379 / 8090 は公開しません) |
+| ポート | 3355 | 3355 (同じ)。同梱アプリは cachy-UI と同じポート経由 (3329 / 3339 / 3361 / 3362 / 3363 / 3379 / 8090 は公開しません) |
 
 ## 機能
 
@@ -51,7 +51,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 | バックアップ/復元 | /iso 内の Clonezilla Live ISO からカーネルを取り出して Limine 起動する無人パーティションバックアップ・復元 (cachyos-clonezilla-auto 方式)。SourceForge から Clonezilla Live ISO を選択・ダウンロードして /iso に保存可能 |
 | Snapper | snapper スナップショットの一覧・作成・復元 (rollback)・削除、複数一括削除、設定 (保持数など) とサブボリュームの管理 |
 | アプリ/設定 | よく使うアプリ (日本語入力・Chrome・Edge・Thunderbird・LibreOffice・VLC・SSH・リモートデスクトップ) のチェック式一括インストールとデスクトップショートカット作成。日本語入力は同梱の `cachyos-mozcjp.sh` を実行。同梱 Ventoy-UI の導入、OpenCode Desktop の導入 (pacman + Tailscale Serve の HTTPS:3379 でテールネット内のみ公開) とペアリングリンク・パスワード表示、ノートPCの蓋閉じスリープ抑止、pacman ロックファイル削除、旧 simdjson への切り戻し |
-| cachy-UI一括管理 | Tailnet内で稼働中のcachy-UI (5555) を自動検出して一覧表示。ピン留めしたサーバーをページ上部に固定表示し、更新間隔 (5秒〜1分) やタブ非表示時の更新停止を設定可能。ホスト名クリックで新しいタブで開く |
+| cachy-UI一括管理 | Tailnet内で稼働中のcachy-UI (3355) を自動検出して一覧表示。ピン留めしたサーバーをページ上部に固定表示し、更新間隔 (5秒〜1分) やタブ非表示時の更新停止を設定可能。ホスト名クリックで新しいタブで開く |
 | システム操作 | cachy-UIの再起動・アップデート、PC本体の再起動・シャットダウン |
 
 左上の cachy-UI ロゴをクリックすると、サイドバーをアイコン only 表示に切り替えられます (もう一度クリックで戻ります)。
@@ -111,7 +111,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 - 同梱の SelfRDP ソースを `~/workspace/selfrdp/selfrdp-main` に配置します (`install-selfrdp-cachy.sh` が実行)。Devolutions Gateway 本体のバイナリだけは公式リリースから取得します。
 - 接続先は **この PC の 127.0.0.1:3389 固定**です。ホスト名や接続方式は UI に出しません (方式は自動判定、描画は軽量化固定)。表示サイズは「縮小して全体表示」(既定・比率維持で拡大なし) / 「ウィンドウに合わせる」 / 「原寸大」から選べます。解像度・表示サイズの選択はブラウザ内に保持されます。
 - ユーザー名とパスワードはこの PC のログイン情報 (KRDP の認証) です。パスワードを保存すると認証成功後だけブラウザの localStorage に保持され、git リポジトリやサーバー上のファイルには保存しません。
-- **Tailscale Serve の公開ポートは増やしません**。WASM アセットは `/api/remotedesktop/assets/` から、Gateway への WebSocket は `/ws/remotedesktop/jet` から中継するため、ブラウザは cachy-UI と同じ 5555 番だけを見ます。
+- **Tailscale Serve の公開ポートは増やしません**。WASM アセットは `/api/remotedesktop/assets/` から、Gateway への WebSocket は `/ws/remotedesktop/jet` から中継するため、ブラウザは cachy-UI と同じ 3355 番だけを見ます。
 - SelfRDP 本体は Gateway `:7171` と制御 API `:7172` のループバックだけで動きます。
 - RDP サーバー (「アプリ/設定」のリモートデスクトップ = `krdp` など) がこの PC で待受していないと接続できません。
 
@@ -145,7 +145,7 @@ sudo bash setup.sh --no-restart     # デプロイのみ行い、再起動は手
 sudo TAILSCALE_AUTHKEY=tskey-... bash setup.sh  # authkey で非対話ログイン (任意)
 ```
 
-Tailscale 未ログインの場合は authkey 入力またはブラウザ認証 (`tailscale up`) を試みます。ログインできなくても警告を出してインストールは続行します。serve (HTTPS) 設定だけ後回しになるので、後で `sudo tailscale up` と `sudo tailscale serve --bg --https 5555 http://127.0.0.1:5555` を実行してください。
+Tailscale 未ログインの場合は authkey 入力またはブラウザ認証 (`tailscale up`) を試みます。ログインできなくても警告を出してインストールは続行します。serve (HTTPS) 設定だけ後回しになるので、後で `sudo tailscale up` と `sudo tailscale serve --bg --https 3355 http://127.0.0.1:3355` を実行してください。
 
 スクリプトは以下を自動で実行します:
 
@@ -153,16 +153,16 @@ Tailscale 未ログインの場合は authkey 入力またはブラウザ認証 
 2. `cachyui` ユーザーの作成と sudoers の設定
 3. GitHub からこのリポジトリを取得して `~/workspace/cachyui/cachyui-main` にデプロイ
 4. 個人情報などのデータ用ディレクトリ `~/workspace/cachyui/cachyui-data` を作成 (ワークスペース外、権限 700)
-5. systemd サービス (`cachyui.service`) の作成・起動 (127.0.0.1:5555)
+5. systemd サービス (`cachyui.service`) の作成・起動 (127.0.0.1:3355)
 6. 同梱アプリのソースをインストール先へ同期 (インストール済みのものだけ)
-7. `tailscale serve` の設定 (HTTPS:5555)
+7. `tailscale serve` の設定 (HTTPS:3355)
 
 ### アクセス
 
 Tailscale ネットワーク内のブラウザから:
 
 ```
-https://YOUR-TAILSCALE-HOSTNAME:5555
+https://YOUR-TAILSCALE-HOSTNAME:3355
 ```
 
 ※LANからはアクセス不可。Tailscale内からのみアクセス可能。
@@ -181,7 +181,7 @@ sudo bash uninstall.sh
 - sudoers 設定 (/etc/sudoers.d/cachyui-systemctl)
 - アプリケーション (~/workspace/cachyui/cachyui-main)
 - cachyui ユーザー
-- Tailscale serve 設定 (HTTPS:5555)
+- Tailscale serve 設定 (HTTPS:3355)
 
 ※ 個人情報などのデータ (`~/workspace/cachyui/cachyui-data`) や各同梱アプリのインストール先・データは保持されます。
 
@@ -196,7 +196,7 @@ sudo systemctl stop cachyui
 
 ## セキュリティ
 
-- ポート 5555 は **Tailscale 内のみ**で公開
+- ポート 3355 は **Tailscale 内のみ**で公開
 - LAN からはアクセス不可 (アプリ本体は 127.0.0.1 にバインド、`tailscale serve` がTLS終端)
 - cachy-UI 本体は root で動作し、各同梱アプリもループバックのみで待ち受けます
 - 認証情報・パスワードはブラウザの localStorage にのみ保持し、リポジトリやサーバーのファイルには保存しません
@@ -206,10 +206,10 @@ sudo systemctl stop cachyui
 ```
 [ブラウザ (Tailscale内)]
     │
-    ▼ HTTPS:5555
+    ▼ HTTPS:3355
 [Tailscale Serve] ← TLS終端
     │
-    ▼ HTTP:127.0.0.1:5555
+    ▼ HTTP:127.0.0.1:3355
 [FastAPI (cachy-UI)]
     ├── psutil / ss / systemctl / pacman / paru / flatpak
     ├── limine.conf + /boot/isos (Limine編集、同梱 create-isopart.sh)
@@ -236,7 +236,7 @@ cd cachyui
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
-uvicorn main:app --host 127.0.0.1 --port 5555 --reload
+uvicorn main:app --host 127.0.0.1 --port 3355 --reload
 ```
 
 ## License

@@ -76,7 +76,7 @@ libvirt / QEMU 上の仮想マシンを Web ブラウザから管理するため
 
 ### serv / cachy-UI 連携
 
-- 起動中の VM の Tailnet ホスト名（または Tailnet IP）を解決し、ポート **5555** の応答を確認して `https://<vm>.<tailnet>:5555` を開くボタンを一覧・詳細画面に表示
+- 起動中の VM の Tailnet ホスト名（または Tailnet IP）を解決し、ポート **3355** の応答を確認して `https://<vm>.<tailnet>:3355` を開くボタンを一覧・詳細画面に表示
 
 ### ISO / qcow2 管理（サイドバー「ISO/qcow2管理」）
 
