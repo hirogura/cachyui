@@ -19,6 +19,7 @@
 # 4. Clones from GitHub and deploys cachy-UI
 # 5. Creates systemd service
 # 6. Configures Tailscale serve (HTTPS)
+# 7. Syncs bundled selfcode / Disk Manager sources to installed copies
 # ============================================================
 
 set -euo pipefail
@@ -382,6 +383,16 @@ else
     err "Failed to start cachy-UI. Check: journalctl -u cachyui -f"
   fi
 fi
+
+# --- 同梱アプリ (selfcode / Disk Manager) のソースをインストール先へ反映 ---
+# cachy-UI を更新した際に同梱版も最新版になるようにする。未インストールならスキップ。
+for bundled_app in selfcode diskmanager; do
+  sync_script="$APP_DIR/sync-${bundled_app}.sh"
+  if [[ -f "$sync_script" ]]; then
+    log "Syncing bundled ${bundled_app} source..."
+    bash "$sync_script" || warn "${bundled_app} の同期をスキップしました (未インストールなど)"
+  fi
+done
 
 # --- Tailscale serve configuration ---
 if [[ $TAILSCALE_CONNECTED -eq 1 ]]; then

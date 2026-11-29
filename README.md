@@ -84,7 +84,7 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 - [vmmanager (Ubuntu/CachyOS共通)](https://github.com/hirogura/vmmanager.git) — `/opt/vm-manage`, `:8090`
 - [Ventoy-UI](https://github.com/hirogura/ventoy-ui.git) — `/opt/ventoy-ui`, `:3363` (「アプリ/設定」から導入)
 
-selfcode / Disk Manager のソースをこのリポジトリ側で修正した場合は、それぞれのタブの「アップデート」ボタンで同梱ソースをインストール先へ反映できます (`sync-selfcode.sh` / `sync-diskmanager.sh` をターミナル実行)。`node_modules` / `logs` / 設定データは保持され、ソース上書き後にサービスが再起動します。外部リポジトリへの取得は行いません。
+selfcode / Disk Manager のソースをこのリポジトリ側で修正した場合は、cachy-UI のアップデート (`setup.sh`) 実行時に同梱ソースがインストール先へ自動同期され、各サービスが再起動します（`git pull` 後のセルフアップデートにも適用されます）。個別に反映したい場合は各タブの「アップデート」ボタンを使ってください (`sync-selfcode.sh` / `sync-diskmanager.sh` をターミナル実行)。`node_modules` / `logs` / 設定データは保持され、外部リポジトリへの取得は行いません。
 
 ### リモートデスクトップ (SelfRDP 内蔵) について
 
