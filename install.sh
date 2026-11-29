@@ -21,6 +21,15 @@ tailscaled_ready() {
         sudo tailscale status >/dev/null 2>&1
 }
 
+# 起動直後はソケットが用意されるまで時間がかかる (setup.sh と同じ要領)
+wait_tailscaled() {
+    for _ in {1..15}; do
+        tailscaled_ready && return 0
+        sleep 1
+    done
+    return 1
+}
+
 sudo timedatectl set-timezone Asia/Tokyo
 sudo pacman -Syu --needed --noconfirm curl git
 
@@ -35,6 +44,10 @@ if command -v systemctl &>/dev/null && ! tailscaled_ready; then
     echo "[info] tailscaled.service を起動します..."
     sudo systemctl enable --now tailscaled.service 2>/dev/null || \
         echo "[warn] tailscaled.service の起動に失敗しました。'sudo systemctl status tailscaled' を確認してください。"
+    if ! wait_tailscaled; then
+        echo "[warn] tailscaled が起動してもコマンドを受け付けません。"
+        echo "       'sudo journalctl -u tailscaled -n 50' を確認してください。"
+    fi
 fi
 
 echo ""
@@ -67,6 +80,11 @@ if [ "$USE_TS_AUTHKEY" = true ]; then
             echo "[info] tailscaled.service の再起動を試みます..."
             if command -v systemctl &>/dev/null; then
                 sudo systemctl restart tailscaled.service 2>/dev/null || true
+                if wait_tailscaled; then
+                    echo "[info] tailscaled が起動しました。authkey を再入力してください。"
+                else
+                    echo "[warn] tailscaled がまだ起動していません。上記のログを確認してください。"
+                fi
             fi
         else
             echo "[error] Tailscale の認証に失敗しました（authkey が無効・期限切れの可能性があります）。"
