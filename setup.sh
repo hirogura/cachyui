@@ -124,8 +124,27 @@ for _ in {1..10}; do
   sleep 1
 done
 
+TAILSCALE_CONNECTED=1
 if ! tailscale status &>/dev/null; then
-  err "Tailscale にログインしていません。'sudo tailscale up' でログインしてから、もう一度 setup.sh を実行してください。"
+  # 認証キーが渡されていれば非対話でログインする (キーは表示しない)
+  if [[ -n "${TAILSCALE_AUTHKEY:-}" ]]; then
+    log "TAILSCALE_AUTHKEY で Tailscale にログインします..."
+    if ! tailscale up --authkey="$TAILSCALE_AUTHKEY" >/dev/null 2>&1; then
+      warn "authkey でのログインに失敗しました。"
+    fi
+  elif [[ -t 0 ]]; then
+    read -rp "Tailscale にログインしますか？ [y/N]: " TS_LOGIN
+    if [[ "$TS_LOGIN" =~ ^[Yy] ]]; then
+      tailscale up || warn "Tailscale のログインに失敗しました。"
+    fi
+  fi
+
+  if ! tailscale status &>/dev/null; then
+    warn "Tailscale にログインしていません。cachy-UI のインストールは続行します。"
+    warn "後で 'sudo tailscale up' を実行し、以下で serve を設定してください:"
+    warn "  sudo tailscale serve --bg --https $APP_PORT http://127.0.0.1:$APP_PORT"
+    TAILSCALE_CONNECTED=0
+  fi
 fi
 
 # --- Install dependencies (CachyOS/pacman) ---
@@ -325,22 +344,27 @@ else
 fi
 
 # --- Tailscale serve configuration ---
-log "Configuring Tailscale serve (HTTPS on port $APP_PORT)..."
+if [[ $TAILSCALE_CONNECTED -eq 1 ]]; then
+  log "Configuring Tailscale serve (HTTPS on port $APP_PORT)..."
 
-TS_HOSTNAME=$(tailscale status --json | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['Self']['DNSName'].rstrip('.'))" 2>/dev/null || echo "")
-if [[ -z "$TS_HOSTNAME" ]]; then
-  warn "Could not determine Tailscale hostname."
-  warn "Please run manually: tailscale serve --bg --https $APP_PORT http://127.0.0.1:$APP_PORT"
+  TS_HOSTNAME=$(tailscale status --json | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['Self']['DNSName'].rstrip('.'))" 2>/dev/null || echo "")
+  if [[ -z "$TS_HOSTNAME" ]]; then
+    warn "Could not determine Tailscale hostname."
+    warn "Please run manually: tailscale serve --bg --https $APP_PORT http://127.0.0.1:$APP_PORT"
+  else
+    info "Tailscale hostname: $TS_HOSTNAME"
+    info "URL: https://$TS_HOSTNAME:$APP_PORT"
+  fi
+
+  tailscale serve --bg --https "$APP_PORT" "http://127.0.0.1:$APP_PORT" 2>/dev/null || {
+    warn "Tailscale serve configuration failed."
+    warn "Run this manually after the script completes:"
+    warn "  tailscale serve --bg --https $APP_PORT http://127.0.0.1:$APP_PORT"
+  }
 else
-  info "Tailscale hostname: $TS_HOSTNAME"
-  info "URL: https://$TS_HOSTNAME:$APP_PORT"
+  warn "Tailscale 未ログインのため serve 設定はスキップしました。"
+  warn "ログイン後に 'sudo tailscale serve --bg --https $APP_PORT http://127.0.0.1:$APP_PORT' を実行してください。"
 fi
-
-tailscale serve --bg --https "$APP_PORT" "http://127.0.0.1:$APP_PORT" 2>/dev/null || {
-  warn "Tailscale serve configuration failed."
-  warn "Run this manually after the script completes:"
-  warn "  tailscale serve --bg --https $APP_PORT http://127.0.0.1:$APP_PORT"
-}
 
 # --- Done ---
 echo ""
