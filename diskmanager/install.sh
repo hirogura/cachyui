@@ -32,6 +32,7 @@ echo "=== Disk Manager Installer (GitHub) ==="
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "Error: This script must be run as root." >&2
+    echo "例: sudo env DISKMANAGER_LOCAL_SRC=\"\$HOME/workspace/cachyui/cachyui-main/diskmanager\" DISKMANAGER_SKIP_SERVE=1 bash $0" >&2
     exit 1
 fi
 

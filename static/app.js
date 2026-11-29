@@ -2530,7 +2530,9 @@ function installDiskManager() {
       + '・公開ポートは追加せず、cachy-UI と同じポートで利用します\n'
       + '・処理はターミナルで実行されるため、進捗やエラーをその場で確認できます\n'
       + '・完了後に Disk Manager タブの「更新」を押してください')) return;
-  const cmd = 'DISKMANAGER_LOCAL_SRC="$HOME/workspace/cachyui/cachyui-main/diskmanager" '
+  // ターミナルはプライマリユーザーで動くため、root 必須のインストーラは sudo env で実行する。
+  const cmd = 'sudo env '
+      + 'DISKMANAGER_LOCAL_SRC="$HOME/workspace/cachyui/cachyui-main/diskmanager" '
       + 'DISKMANAGER_SKIP_SERVE=1 '
       + 'bash "$HOME/workspace/cachyui/cachyui-main/diskmanager/install.sh"';
   sendToTerminal(cmd, 'Disk Manager のインストールをターミナルで実行します。エラーが出た場合はその場で対応してください。');
