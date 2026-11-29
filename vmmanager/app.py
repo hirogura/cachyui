@@ -3229,7 +3229,7 @@ def _tailnet_suffix():
     return None
 
 
-def _reach(host, port=3355, timeout=3):
+def _reach(host, port=5555, timeout=3):
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
@@ -3269,10 +3269,10 @@ def api_vm_serv_ui(name):
     suffix = _tailnet_suffix()
     hostname = f"{name}.{suffix}" if suffix else None
     if hostname and _reach(hostname):
-        return jsonify({"ok": True, "url": f"https://{hostname}:3355"})
+        return jsonify({"ok": True, "url": f"https://{hostname}:5555"})
     ip = _pick_tailnet_ip(interfaces)
     if ip and _reach(ip):
-        return jsonify({"ok": True, "url": f"https://{ip}:3355"})
+        return jsonify({"ok": True, "url": f"https://{ip}:5555"})
     return jsonify({"ok": False, "url": None})
 
 

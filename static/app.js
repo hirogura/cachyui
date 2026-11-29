@@ -2204,7 +2204,7 @@ function updateVMManager() {
 // --- リモートデスクトップ (SelfRDP 内蔵 / この PC 専用) ---
 // SelfRDP の IronRDP WASM クライアントを cachy-UI の右ペインで動かす。
 // 接続先は 127.0.0.1:3389 固定、方式は自動判定、描画は軽量化固定。
-// アセット配信と Gateway 中継は cachy-UI (3355) が担うため公開ポートは増やさない。
+// アセット配信と Gateway 中継は cachy-UI (5555) が担うため公開ポートは増やさない。
 function showRemoteDesktopStatus(msg, type) {
   const el = document.getElementById('remotedesktop-status');
   if (!el) return;
@@ -2308,7 +2308,7 @@ function renderRemoteDesktop(data) {
         <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
           SelfRDP (IronRDP WASM クライアント + Devolutions Gateway) をこの PC に導入します。
           接続先はこの PC (127.0.0.1:3389) に固定され、Tailscale の公開ポートは作りません。
-          cachy-UI の 3355 番経由だけで利用します。処理はターミナルで実行されます。
+          cachy-UI の 5555 番経由だけで利用します。処理はターミナルで実行されます。
         </div>
         <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
           <button class="btn btn-primary" onclick="installRemoteDesktop()">インストール</button>
@@ -2341,7 +2341,7 @@ function renderRemoteDesktop(data) {
       </div>
       <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
         127.0.0.1:3389 に固定しています。接続方式は自動判定、描画は軽量化固定です。
-        新しい公開ポートは作らず、cachy-UI と同じ 3355 番経由で接続します。
+        新しい公開ポートは作らず、cachy-UI と同じ 5555 番経由で接続します。
         ユーザー名とパスワードはこの PC のログイン情報 (KRDP の認証) です。
       </div>
     </div>
@@ -2392,7 +2392,7 @@ function installRemoteDesktop() {
   if (!confirm('SelfRDP をこの PC にインストールしますか？\n\n'
       + '・Devolutions Gateway と IronRDP WASM クライアントを ~/workspace/selfrdp/selfrdp-main に導入します\n'
       + '・接続先はこの PC (127.0.0.1:3389) 固定です\n'
-      + '・Tailscale Serve の公開ポートは作らず、cachy-UI (3355) 経由だけで利用します\n'
+      + '・Tailscale Serve の公開ポートは作らず、cachy-UI (5555) 経由だけで利用します\n'
       + '・処理はターミナルで実行されます。完了後に「更新」を押してください。')) return;
   sendToTerminal(
     'sudo bash ~/workspace/cachyui/cachyui-main/install-selfrdp-cachy.sh',

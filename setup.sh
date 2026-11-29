@@ -32,7 +32,7 @@ NC='\033[0m'
 
 APP_NAME="cachy-ui"
 APP_USER="cachyui"
-APP_PORT=3355
+APP_PORT=5555
 REPO_URL="https://github.com/hirogura/cachyui.git"
 BRANCH="main"
 NO_RESTART=0

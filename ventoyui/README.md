@@ -64,7 +64,7 @@ sudo python3 /opt/ventoy-ui/app.py
 
 # Tailscale Serveでhttps公開 (既存のServe設定は残したまま3363のみ追加)
 tailscale serve --bg --https=3363 http://127.0.0.1:3363
-tailscale serve status  # 既存の3339/3355/3362/8090等が残っていることを確認
+tailscale serve status  # 既存の3339/5555/3362/8090等が残っていることを確認
 
 # systemd で常駐 (推奨)
 sudo cp /opt/ventoy-ui/ventoy-ui.service /etc/systemd/system/
