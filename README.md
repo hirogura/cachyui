@@ -79,7 +79,7 @@ Webベースの CachyOS 管理ツール。Tailscale内のHTTPS経由でアクセ
 
 ### 連携アプリ
 
-- [selfEx](https://github.com/hirogura/selfex.git) — `~/workspace/selfex/selfex-main`, `:3362`。ソースは `cachyui-main/selfex/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。`server.js` はインストール時に生成されるため同期対象外。cachy-UI からのアクセスは `:3362` を公開せず `/selfex/` プロキシ経由。旧 `/opt/selfex` もインストール済みとして扱う
+- [selfEx](https://github.com/hirogura/selfex.git) — `~/workspace/selfex/selfex-main`, `:3362`。ソースは `cachyui-main/selfex/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。`server.js` はインストール時に生成されるため同期では保持され、`server.js.template` が変更された場合のみ設定値（ポート・ルート・シークレット）を引き継いで再生成される。cachy-UI からのアクセスは `:3362` を公開せず `/selfex/` プロキシ経由。旧 `/opt/selfex` もインストール済みとして扱う
 - [Disk Manager](https://github.com/hirogura/diskmanager.git) — `~/workspace/diskmanager/diskmanager-main`, `:3361` (ディスク・パーティション操作)。ソースは `cachyui-main/diskmanager/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用。cachy-UI からのアクセスは `:3361` を公開せず `/diskmanager/` プロキシ経由。旧 `/opt/diskmanager` もインストール済みとして扱う
 - [selfcode (Ubuntu/CachyOS共通)](https://github.com/hirogura/selfcode.git) — `~/workspace/selfcode/selfcode-main`, `:3339`。ソースは `cachyui-main/selfcode/` に同梱しており、右ペインからのオンデマンド導入時にそのコピーを使用 (`npm install` は導入時のみ実行)。cachy-UI からのアクセスは `:3339` を公開せず `/selfcode/` プロキシ経由。旧 `/opt/lxd-data/selfcode` もインストール済みとして扱う
 - [Easy LXD (Ubuntu/CachyOS共通)](https://github.com/hirogura/easylxd.git) — `/opt/easy-lxd`, `:3329`
