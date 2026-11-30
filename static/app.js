@@ -3569,6 +3569,7 @@ async function loadAppsPage() {
   await loadLidSwitch();
   await loadDblock();
   await loadSimdjsonDowngrade();
+  await loadSecuritySettings();
 }
 
 // --- Webアプリ: Ventoy-UI ---
@@ -4084,6 +4085,165 @@ async function revertSimdjson() {
   } finally {
     if (btn) btn.disabled = false;
   }
+}
+
+// --- 設定: セキュリティ (SSH / KDE Connect) ---
+const SECURITY_BUTTON_IDS = [
+  'btn-security-ssh-tailnet', 'btn-security-ssh-disable',
+  'btn-security-kde-enable', 'btn-security-kde-disable',
+];
+
+function securitySetButtonsDisabled(disabled) {
+  SECURITY_BUTTON_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = disabled;
+  });
+}
+
+async function loadSecuritySettings() {
+  const tailnetBadge = document.getElementById('security-ssh-tailnet-badge');
+  if (!tailnetBadge) return;
+  const badges = [
+    'security-ssh-tailnet-badge', 'security-ssh-disable-badge', 'security-kdeconnect-badge',
+  ];
+  const details = [
+    'security-ssh-tailnet-detail', 'security-ssh-disable-detail', 'security-kdeconnect-detail',
+  ];
+  badges.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  });
+  details.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = '';
+  });
+  try {
+    const resp = await fetch('/api/system/security');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderSecuritySettings(data);
+  } catch (e) {
+    badges.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = '<span class="badge badge-other">不明</span>';
+    });
+    const statusEl = document.getElementById('security-ssh-tailnet-status');
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `状態取得エラー: ${e.message}`;
+    }
+  }
+}
+
+function renderSecuritySettings(data) {
+  const ssh = data.ssh || {};
+  const kd = data.kdeconnect || {};
+  const sshActive = ssh.active === true;
+  const fw = ssh.firewall;
+  const fwLabels = { anywhere: 'Anywhere', tailnet: 'Tailnet内限定', none: '許可なし' };
+  const fwLabel = data.ufw_ok === false ? '確認不可' : (fwLabels[fw] || '不明');
+  const sshDetail = `sshd: ${ssh.active ? 'active' : 'inactive'} / 自動起動: ${ssh.enabled ? 'enabled' : 'disabled'} / UFW: ${fwLabel}`;
+
+  const tailnetBadge = document.getElementById('security-ssh-tailnet-badge');
+  if (tailnetBadge) {
+    if (!sshActive) {
+      tailnetBadge.innerHTML = '<span class="badge badge-inactive">SSH無効</span>';
+    } else if (fw === 'tailnet') {
+      tailnetBadge.innerHTML = '<span class="badge badge-active">Tailnet内限定</span>';
+    } else if (fw === 'anywhere') {
+      tailnetBadge.innerHTML = '<span class="badge badge-warn">Anywhere許可</span>';
+    } else {
+      tailnetBadge.innerHTML = '<span class="badge badge-other">許可なし</span>';
+    }
+  }
+  const tailnetDetail = document.getElementById('security-ssh-tailnet-detail');
+  if (tailnetDetail) tailnetDetail.textContent = sshDetail;
+
+  const sshDisableBadge = document.getElementById('security-ssh-disable-badge');
+  if (sshDisableBadge) {
+    sshDisableBadge.innerHTML = sshActive
+      ? '<span class="badge badge-active">有効</span>'
+      : '<span class="badge badge-other">無効</span>';
+  }
+  const sshDisableDetail = document.getElementById('security-ssh-disable-detail');
+  if (sshDisableDetail) sshDisableDetail.textContent = sshDetail;
+
+  const kdActive = kd.active === true && kd.firewall === true;
+  const kdBadge = document.getElementById('security-kdeconnect-badge');
+  if (kdBadge) {
+    kdBadge.innerHTML = kdActive
+      ? '<span class="badge badge-active">有効</span>'
+      : '<span class="badge badge-other">無効</span>';
+  }
+  const kdDetail = document.getElementById('security-kdeconnect-detail');
+  if (kdDetail) {
+    const unitLabels = { masked: 'マスク済み', generated: '自動起動', enabled: '有効', disabled: '無効' };
+    const unitLabel = unitLabels[kd.unit_state] || kd.unit_state || '不明';
+    kdDetail.textContent = `サービス: ${kd.active ? 'active' : 'inactive'} / 起動設定: ${unitLabel} / UFW: ${kd.firewall ? '許可' : 'なし'}`;
+  }
+}
+
+async function runSecurityAction(url, options, statusId, fallback, confirmMessage, busyMessage) {
+  if (confirmMessage && !confirm(confirmMessage)) return false;
+  const statusEl = document.getElementById(statusId);
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> ' + (busyMessage || '設定を適用中...');
+  }
+  securitySetButtonsDisabled(true);
+  try {
+    const resp = await fetch(url, options);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || fallback;
+    }
+    showStatus(data.message || fallback, data.success ? 'success' : 'error');
+    if (data.success) await loadSecuritySettings();
+    return !!data.success;
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+    return false;
+  } finally {
+    securitySetButtonsDisabled(false);
+  }
+}
+
+async function setSshTailnetOnly() {
+  return runSecurityAction(
+    '/api/system/security/ssh-tailnet', { method: 'POST' },
+    'security-ssh-tailnet-status', 'SSH を Tailnet 内限定に変更しました。',
+    'SSH (22) を Tailnet 内限定に変更しますか？\n\nLAN 側からの SSH 新規接続はできなくなります。Tailscale 経由の SSH は引き続き利用できます。',
+    'UFW ルールを変更中...'
+  );
+}
+
+async function disableSsh() {
+  return runSecurityAction(
+    '/api/system/security/ssh-disable', { method: 'POST' },
+    'security-ssh-disable-status', 'SSH を無効化しました。',
+    'SSH を完全に無効化しますか？\n\nsshd を停止して自動起動を無効化し、UFW の SSH 許可ルールも削除します。元に戻すには sshd の再有効化と UFW 許可が必要です。',
+    'SSH を無効化中...'
+  );
+}
+
+async function setKdeConnect(enable) {
+  return runSecurityAction(
+    '/api/system/security/kdeconnect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable }),
+    },
+    'security-kdeconnect-status', `KDE Connect を${enable ? '有効' : '無効'}にしました。`,
+    enable
+      ? 'KDE Connect を有効にしますか？\n\nユーザーセッションのサービスを開始し、UFW で 1714:1764 を許可します。'
+      : 'KDE Connect を無効にしますか？\n\nサービスを停止して自動起動をマスクし、UFW の 1714:1764 許可を削除します。',
+    `KDE Connect を${enable ? '有効' : '無効'}化中...`
+  );
 }
 
 async function loadAppsStatus() {

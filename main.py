@@ -48,7 +48,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="4.0.0")
+app = FastAPI(title="cachy-UI", version="4.1.0")
 
 
 @app.middleware("http")
@@ -3807,7 +3807,170 @@ async def lid_switch_set(req: Request):
 
 
 # ============================================================
-# 7.6 pacman ロックファイル削除 (CachyOS Hello の Remove db lock と同じ動作)
+# 7.6 セキュリティ設定 (SSH / KDE Connect)
+# ============================================================
+# SSH の 22 番ポートは Tailscale のアドレス範囲からのみ許可するか、
+# サービスごと無効化する。KDE Connect はユーザーセッションの autostart
+# サービスと UFW の 1714:1764 許可をまとめて切り替える。
+SSH_TAILNET_V4 = "100.64.0.0/10"
+SSH_TAILNET_V6 = "fd7a:115c:a1e0::/48"
+KDECONNECT_USER_UNIT = "app-org.kde.kdeconnect.daemon@autostart.service"
+
+
+def _as_bool(value) -> bool:
+    """JSON の真偽値を解釈する (文字列の false / 0 も False として扱う)。"""
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "no", "off", "disable", "disabled")
+    return bool(value)
+
+
+async def _user_systemctl(username: str, action: str) -> dict:
+    """プライマリユーザーの user systemd で KDE Connect を操作する。"""
+    r = await run_cmd(f"id -u {shlex.quote(username)}", timeout=5)
+    uid = r["stdout"].strip()
+    if not uid.isdigit():
+        uid = "1000"
+    runtime = f"/run/user/{uid}"
+    env_prefix = (
+        f"env XDG_RUNTIME_DIR={shlex.quote(runtime)} "
+        f"DBUS_SESSION_BUS_ADDRESS={shlex.quote('unix:path=' + runtime + '/bus')} "
+    )
+    return await run_cmd(
+        _as_user_cmd(username, f"{env_prefix}systemctl --user {action} {KDECONNECT_USER_UNIT}"),
+        timeout=30,
+    )
+
+
+async def _security_status() -> dict:
+    """SSH / KDE Connect のサービス状態と UFW 許可状態を返す。"""
+    ssh_active = (await run_cmd("systemctl is-active sshd 2>/dev/null", timeout=10))["stdout"].strip() == "active"
+    ssh_enabled = (await run_cmd("systemctl is-enabled sshd 2>/dev/null", timeout=10))["stdout"].strip() == "enabled"
+
+    # verbose 表示ではポート番号が "1714:1764/udp (KDE Connect)" のように出るため判定に使う
+    ufw_r = await run_cmd(_sudo("ufw status verbose"), timeout=15)
+    ufw_ok = ufw_r["returncode"] == 0
+    lines = ufw_r["stdout"].splitlines() if ufw_ok else []
+    ssh_anywhere = any(re.match(r"^\s*22(?:\s+\(v6\))?\s+ALLOW IN\s+Anywhere", line) for line in lines)
+    ssh_tailnet = any(
+        "ALLOW IN" in line and "22" in line
+        and (SSH_TAILNET_V4 in line or SSH_TAILNET_V6 in line)
+        for line in lines
+    )
+    kd_firewall = any("1714:1764" in line and "ALLOW IN" in line for line in lines)
+
+    username, _, _ = get_primary_user()
+    kd_active = (await _user_systemctl(username, "is-active"))["stdout"].strip() == "active"
+    kd_unit_state = (await _user_systemctl(username, "is-enabled"))["stdout"].strip()
+
+    return {
+        "ufw_ok": ufw_ok,
+        "ssh": {
+            "active": ssh_active,
+            "enabled": ssh_enabled,
+            "firewall_anywhere": ssh_anywhere,
+            "firewall_tailnet": ssh_tailnet,
+            "firewall": "anywhere" if ssh_anywhere else ("tailnet" if ssh_tailnet else "none"),
+        },
+        "kdeconnect": {
+            "active": kd_active,
+            "unit_state": kd_unit_state,
+            "firewall": kd_firewall,
+        },
+    }
+
+
+@app.get("/api/system/security")
+async def security_status():
+    """セキュリティ関連設定の現在状態を返す。"""
+    return await _security_status()
+
+
+@app.post("/api/system/security/ssh-tailnet")
+async def security_ssh_tailnet():
+    """SSH (22) の UFW 許可を Tailnet 内限定に変更する。"""
+    before = await _security_status()
+    if before["ssh"]["firewall"] == "tailnet":
+        return {"success": True,
+                "message": "SSH は既に Tailnet 内限定です。", **before}
+
+    # ufw delete allow 22 は IPv4 / IPv6 の両方のルールを削除する。
+    await run_cmd(_sudo("ufw delete allow 22"), timeout=30)
+    added = []
+    for network in (SSH_TAILNET_V4, SSH_TAILNET_V6):
+        added.append(await run_cmd(
+            _sudo(f"ufw allow from {network} to any port 22 proto tcp comment 'cachy-ui SSH tailnet only'"),
+            timeout=30,
+        ))
+    failed = [r for r in added if r["returncode"] != 0]
+    if failed:
+        err = (failed[0]["stderr"] or failed[0]["stdout"]).strip()[:500]
+        return {"success": False, "message": f"UFW ルールの変更に失敗しました: {err}",
+                **await _security_status()}
+
+    return {"success": True,
+            "message": f"SSH を Tailnet 内 ({SSH_TAILNET_V4} / {SSH_TAILNET_V6}) 限定に変更しました。",
+            **await _security_status()}
+
+
+@app.post("/api/system/security/ssh-disable")
+async def security_ssh_disable():
+    """sshd を停止・自動起動無効化し、UFW の SSH 許可も削除する。"""
+    stopped = await run_cmd(_sudo("systemctl stop sshd"), timeout=30)
+    disabled = await run_cmd(_sudo("systemctl disable sshd"), timeout=30)
+    if stopped["returncode"] != 0 or disabled["returncode"] != 0:
+        err = (stopped["stderr"] or stopped["stdout"] or disabled["stderr"]).strip()[:500]
+        return {"success": False, "message": f"sshd の無効化に失敗しました: {err}",
+                **await _security_status()}
+
+    await run_cmd(_sudo("ufw delete allow 22"), timeout=30)
+    for network in (SSH_TAILNET_V4, SSH_TAILNET_V6):
+        await run_cmd(
+            _sudo(f"ufw delete allow from {network} to any port 22 proto tcp"),
+            timeout=30,
+        )
+    return {"success": True,
+            "message": "SSH を無効化しました (sshd 停止・自動起動無効・UFW 許可削除)。",
+            **await _security_status()}
+
+
+@app.post("/api/system/security/kdeconnect")
+async def security_kdeconnect(req: Request):
+    """KDE Connect (ユーザーサービス + UFW 1714:1764) を有効/無効にする。"""
+    data = await _get_json(req)
+    enable = _as_bool(data.get("enable", True))
+    username, _, _ = get_primary_user()
+
+    if enable:
+        await _user_systemctl(username, "unmask")
+        started = await _user_systemctl(username, "start")
+        ufw_r = await run_cmd(_sudo("ufw allow 'KDE Connect'"), timeout=30)
+        if started["returncode"] != 0 or ufw_r["returncode"] != 0:
+            err = (started["stderr"] or started["stdout"] or ufw_r["stderr"]).strip()[:500]
+            return {"success": False, "message": f"KDE Connect の有効化に失敗しました: {err}",
+                    **await _security_status()}
+        return {"success": True, "message": "KDE Connect を有効にしました。",
+                **await _security_status()}
+
+    stopped = await _user_systemctl(username, "stop")
+    masked = await _user_systemctl(username, "mask")
+    if stopped["returncode"] != 0 or masked["returncode"] != 0:
+        err = (stopped["stderr"] or stopped["stdout"] or masked["stderr"]).strip()[:500]
+        return {"success": False, "message": f"KDE Connect の無効化に失敗しました: {err}",
+                **await _security_status()}
+    # UFW の KDE Connect アプリルールは udp / tcp の 2 本ずつあるため、
+    # 1714:1764 の許可が消えるまで繰り返し削除する。
+    for _ in range(4):
+        chk = await run_cmd(_sudo("ufw status verbose"), timeout=15)
+        if "1714:1764" not in chk["stdout"]:
+            break
+        await run_cmd(_sudo("ufw delete allow 'KDE Connect'"), timeout=30)
+    return {"success": True,
+            "message": "KDE Connect を無効にしました (サービス停止・自動起動マスク・UFW 許可削除)。",
+            **await _security_status()}
+
+
+# ============================================================
+# 7.7 pacman ロックファイル削除 (CachyOS Hello の Remove db lock と同じ動作)
 # ============================================================
 # CachyOS Hello (CachyOS-Welcome src/actions.rs remove_dblock) と同じく
 # /var/lib/pacman/db.lck が存在すれば削除し、無ければその旨を返す。
@@ -3847,7 +4010,7 @@ async def pacman_dblock_remove():
 
 
 # ============================================================
-# 7.7 旧 simdjson に戻す (nodejs が再ビルドされるまでの応急処置)
+# 7.8 旧 simdjson に戻す (nodejs が再ビルドされるまでの応急処置)
 # ============================================================
 # cachyupdate (pacman -Syu) で simdjson が更新されると libsimdjson.so.36 が
 # 消え、旧 SONAME にリンクされた nodejs が起動不可になる。pacman の依存は
