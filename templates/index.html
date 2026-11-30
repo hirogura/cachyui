@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>cachy-UI</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/style.css?v=18">
+  <link rel="stylesheet" href="/static/style.css?v=19">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css">
   <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.min.js"></script>
@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">cachy-UI<span class="logo-version">v.4.3.1</span></span>
+        <span class="logo-text">cachy-UI<span class="logo-version">v.4.4.0</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -890,6 +890,34 @@
         <div id="opencode-desktop-info" class="status-msg" style="margin-top:0.5rem;margin-bottom:0;word-break:break-all;font-size:0.8rem;"></div>
       </div>
 
+      <h2>スピードテスト</h2>
+      <div class="stat-card" style="margin-bottom:1rem;">
+        <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;">
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span style="font-weight:600;">Ookla Speedtest</span>
+              <span id="speedtest-badge"><span class="badge badge-other">確認中...</span></span>
+            </div>
+            <div class="muted" style="font-size:0.78rem;">このマシンの回線速度を Ookla 公式 CLI で計測します。日本のサーバーを自動選択します (測定結果は Ookla に保存されます)。</div>
+            <div class="muted" id="speedtest-detail" style="font-size:0.78rem;"></div>
+          </div>
+        </div>
+        <div id="speedtest-status" class="status-msg"></div>
+        <div id="speedtest-result" class="speedtest-result" style="display:none;">
+          <div class="speedtest-result-item"><span class="speedtest-result-label">ダウンロード</span><span class="speedtest-result-value" id="speedtest-download">--</span></div>
+          <div class="speedtest-result-item"><span class="speedtest-result-label">アップロード</span><span class="speedtest-result-value" id="speedtest-upload">--</span></div>
+          <div class="speedtest-result-item"><span class="speedtest-result-label">Ping</span><span class="speedtest-result-value" id="speedtest-ping">--</span></div>
+          <div class="speedtest-result-item"><span class="speedtest-result-label">ジッタ</span><span class="speedtest-result-value" id="speedtest-jitter">--</span></div>
+          <div class="speedtest-result-item"><span class="speedtest-result-label">パケットロス</span><span class="speedtest-result-value" id="speedtest-loss">--</span></div>
+          <div class="speedtest-result-item"><span class="speedtest-result-label">サーバー</span><span class="speedtest-result-value" id="speedtest-server">--</span></div>
+          <div class="speedtest-result-item speedtest-result-wide"><span class="speedtest-result-label">結果</span><span class="speedtest-result-value" id="speedtest-url">--</span></div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-secondary" id="btn-speedtest-install" onclick="installSpeedtest()">インストール</button>
+          <button class="btn btn-primary" id="btn-speedtest-run" onclick="runSpeedtest()">計測</button>
+        </div>
+      </div>
+
       <h2>設定</h2>
       <div class="stat-card" style="margin-bottom:1rem;">
         <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;">
@@ -1033,6 +1061,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=69"></script>
+  <script src="/static/app.js?v=70"></script>
 </body>
 </html>

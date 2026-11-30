@@ -12,6 +12,7 @@ import json
 import logging
 import mimetypes
 import os
+import platform
 import pty
 import pwd
 import re
@@ -49,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.4.3.1")
+app = FastAPI(title="cachy-UI", version="v.4.4.0")
 
 
 @app.middleware("http")
@@ -3139,6 +3140,165 @@ async def ventoyui_install():
         msg += f" 「起動」ボタンで開けます ({url})"
     detail = "\n".join(l for l in logs if l).strip()[-2000:]
     return {"success": True, "message": msg, "url": url, "output": detail}
+
+
+# ============================================================
+# 7.x Webアプリ: Ookla Speedtest CLI (回線速度測定)
+# ============================================================
+# 公式 tarball に同梱されたバイナリを /usr/local/bin に配置する。
+# Python 版 speedtest-cli と混同しないよう、--version の出力で公式版を確認する。
+SPEEDTEST_BIN = "/usr/local/bin/speedtest"
+SPEEDTEST_VERSION = "1.2.0"
+SPEEDTEST_DOWNLOAD_BASE = "https://install.speedtest.net/app/cli"
+_SPEEDTEST_ARCH_MAP = {
+    "x86_64": "x86_64",
+    "amd64": "x86_64",
+    "aarch64": "aarch64",
+    "arm64": "aarch64",
+    "i386": "i386",
+    "i686": "i386",
+    "armv7l": "armhf",
+    "armv6l": "armel",
+}
+
+
+async def _speedtest_binary() -> str | None:
+    """公式 Ookla CLI が実行可能な場合にそのパスを返す。"""
+    for path in (SPEEDTEST_BIN, "/usr/bin/speedtest"):
+        if (await run_cmd(f"test -x {shlex.quote(path)}", timeout=5))["returncode"] != 0:
+            continue
+        version = await run_cmd(f"{shlex.quote(path)} --version 2>&1", timeout=10)
+        if "speedtest by ookla" in version["stdout"].lower():
+            return path
+    return None
+
+
+@app.get("/api/speedtest/status")
+async def speedtest_status():
+    """Ookla Speedtest CLI の導入状態を返す。"""
+    path = await _speedtest_binary()
+    version = None
+    if path:
+        version_out = await run_cmd(f"{shlex.quote(path)} --version 2>&1", timeout=10)
+        match = re.search(r"\d+\.\d+\.\d+(?:\.\d+)?", version_out["stdout"])
+        version = match.group(0) if match else None
+    return {"installed": bool(path), "version": version, "path": path}
+
+
+@app.post("/api/speedtest/install")
+async def speedtest_install():
+    """Ookla 公式の Linux バイナリをダウンロードして /usr/local/bin に導入する。"""
+    arch = _SPEEDTEST_ARCH_MAP.get(platform.machine().lower())
+    if not arch:
+        return {"success": False,
+                "message": f"未対応のアーキテクチャです: {platform.machine()}"}
+
+    archive = f"ookla-speedtest-{SPEEDTEST_VERSION}-linux-{arch}.tgz"
+    tmpdir = tempfile.mkdtemp(prefix="cachyui-speedtest-")
+    try:
+        url = shlex.quote(f"{SPEEDTEST_DOWNLOAD_BASE}/{archive}")
+        downloaded = os.path.join(tmpdir, archive)
+        dl = await run_cmd(
+            f"curl -fsSL --max-time 120 {url} -o {shlex.quote(downloaded)}",
+            timeout=150,
+        )
+        if dl["returncode"] != 0:
+            return {"success": False,
+                    "message": f"ダウンロードに失敗しました: {(dl['stderr'] or dl['stdout']).strip()[:300]}"}
+
+        extracted = await run_cmd(
+            f"tar -xzf {shlex.quote(downloaded)} -C {shlex.quote(tmpdir)}", timeout=60)
+        if extracted["returncode"] != 0:
+            return {"success": False,
+                    "message": f"展開に失敗しました: {(extracted['stderr'] or extracted['stdout']).strip()[:300]}"}
+
+        installed = await run_cmd(
+            _sudo(f"install -m 755 {shlex.quote(os.path.join(tmpdir, 'speedtest'))} "
+                  f"{SPEEDTEST_BIN}"),
+            timeout=60,
+        )
+        if installed["returncode"] != 0:
+            return {"success": False,
+                    "message": f"配置に失敗しました: {(installed['stderr'] or installed['stdout']).strip()[:300]}"}
+
+        version = await run_cmd(f"{SPEEDTEST_BIN} --version 2>&1", timeout=10)
+        match = re.search(r"\d+\.\d+\.\d+(?:\.\d+)?", version["stdout"])
+        if "speedtest by ookla" not in version["stdout"].lower() or not match:
+            return {"success": False, "message": "公式バイナリの確認に失敗しました"}
+        return {"success": True,
+                "message": f"Ookla Speedtest CLI {match.group(0)} をインストールしました。"}
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+@app.post("/api/speedtest/run")
+async def speedtest_run():
+    """日本のサーバーを選んで Ookla Speedtest を実行し、結果を返す。"""
+    binary = await _speedtest_binary()
+    if not binary:
+        raise HTTPException(status_code=400, detail="Speedtest CLI がインストールされていません")
+
+    listing = await run_cmd(
+        f"{shlex.quote(binary)} --accept-license --accept-gdpr --servers --format=json",
+        timeout=90,
+    )
+    if listing["returncode"] != 0:
+        detail = (listing["stderr"] or listing["stdout"]).strip()[-300:]
+        raise HTTPException(status_code=502, detail=f"サーバー一覧の取得に失敗しました: {detail}")
+    try:
+        servers = json.loads(listing["stdout"]).get("servers", [])
+    except (json.JSONDecodeError, AttributeError):
+        raise HTTPException(status_code=502, detail="サーバー一覧の解析に失敗しました")
+
+    japanese = [s for s in servers
+                if str(s.get("country", "")).lower() in ("japan", "jp")]
+    if not japanese:
+        raise HTTPException(status_code=502, detail="日本のサーバーが見つかりませんでした")
+    server = japanese[0]
+
+    result = await run_cmd(
+        f"{shlex.quote(binary)} --accept-license --accept-gdpr "
+        f"--server-id={int(server['id'])} --format=json",
+        timeout=240,
+    )
+    if result["returncode"] != 0:
+        detail = (result["stderr"] or result["stdout"]).strip()[-300:]
+        raise HTTPException(status_code=502, detail=f"計測に失敗しました: {detail}")
+    try:
+        data = json.loads(result["stdout"])
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=502, detail="計測結果の解析に失敗しました")
+
+    def to_mbps(value) -> float:
+        try:
+            return round(float(value) * 8 / 1_000_000, 2)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def ms(value) -> float:
+        try:
+            return round(float(value), 2)
+        except (TypeError, ValueError):
+            return 0.0
+
+    ping = data.get("ping") or {}
+    result_url = (data.get("result") or {}).get("url")
+    return {
+        "success": True,
+        "server": {
+            "id": server["id"],
+            "name": server.get("name", ""),
+            "location": server.get("location", ""),
+            "country": server.get("country", ""),
+        },
+        "download_mbps": to_mbps((data.get("download") or {}).get("bandwidth")),
+        "upload_mbps": to_mbps((data.get("upload") or {}).get("bandwidth")),
+        "ping_ms": ms(ping.get("latency")),
+        "jitter_ms": ms(ping.get("jitter")),
+        "packet_loss": data.get("packetLoss"),
+        "result_url": result_url,
+        "timestamp": data.get("timestamp"),
+    }
 
 
 # ============================================================

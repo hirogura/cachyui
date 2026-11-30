@@ -3575,10 +3575,124 @@ async function loadAppsPage() {
   await loadAppsStatus();
   await loadAppsShortcuts();
   await loadVentoyUI();
+  await loadSpeedtestStatus();
   await loadLidSwitch();
   await loadDblock();
   await loadSimdjsonDowngrade();
   await loadSecuritySettings();
+}
+
+// --- Webアプリ: Ookla Speedtest CLI ---
+async function loadSpeedtestStatus() {
+  const badgeEl = document.getElementById('speedtest-badge');
+  const detailEl = document.getElementById('speedtest-detail');
+  const runBtn = document.getElementById('btn-speedtest-run');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  try {
+    const resp = await fetch('/api/speedtest/status');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    badgeEl.innerHTML = data.installed
+      ? '<span class="badge badge-active">導入済み</span>'
+      : '<span class="badge badge-other">未導入</span>';
+    if (detailEl) {
+      detailEl.textContent = data.installed
+        ? `Ookla Speedtest CLI ${data.version || ''} (${data.path || ''})`
+        : '「インストール」を押すと Ookla 公式 CLI を導入します。';
+    }
+    if (runBtn) runBtn.disabled = !data.installed;
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (detailEl) detailEl.textContent = `状態取得エラー: ${e.message}`;
+    if (runBtn) runBtn.disabled = true;
+  }
+}
+
+async function installSpeedtest() {
+  const statusEl = document.getElementById('speedtest-status');
+  const btn = document.getElementById('btn-speedtest-install');
+  if (!confirm('Ookla Speedtest CLI をインストールしますか？\n\n'
+      + '公式サイトから Linux バイナリをダウンロードし、/usr/local/bin/speedtest に配置します。')) return;
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> インストール中...';
+  }
+  try {
+    const resp = await fetch('/api/speedtest/install', { method: 'POST' });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || '';
+    }
+    showStatus(data.message || 'インストールが完了しました', data.success ? 'success' : 'error');
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+    await loadSpeedtestStatus();
+  }
+}
+
+async function runSpeedtest() {
+  const statusEl = document.getElementById('speedtest-status');
+  const resultEl = document.getElementById('speedtest-result');
+  const btn = document.getElementById('btn-speedtest-run');
+  if (btn) btn.disabled = true;
+  if (resultEl) resultEl.style.display = 'none';
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> 日本のサーバーを検索し、計測中... (最大 1 分程度)';
+  }
+  try {
+    const resp = await fetch('/api/speedtest/run', { method: 'POST' });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    const setText = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setText('speedtest-download', `${data.download_mbps} Mbps`);
+    setText('speedtest-upload', `${data.upload_mbps} Mbps`);
+    setText('speedtest-ping', `${data.ping_ms} ms`);
+    setText('speedtest-jitter', `${data.jitter_ms} ms`);
+    setText('speedtest-loss', `${data.packet_loss ?? 0} %`);
+    setText('speedtest-server',
+      [data.server?.name, data.server?.location].filter(Boolean).join(' / ') || '--');
+    const urlEl = document.getElementById('speedtest-url');
+    if (urlEl) {
+      if (data.result_url) {
+        const a = document.createElement('a');
+        a.href = data.result_url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = 'Speedtest 結果を見る';
+        urlEl.replaceChildren(a);
+      } else {
+        urlEl.textContent = '--';
+      }
+    }
+    if (resultEl) resultEl.style.display = 'grid';
+    if (statusEl) {
+      statusEl.className = 'status-msg show success';
+      statusEl.textContent = '計測が完了しました。';
+    }
+    showStatus('スピードテストが完了しました', 'success');
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `計測エラー: ${e.message}`;
+    }
+    showStatus(`スピードテストに失敗しました: ${e.message}`, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 // --- Webアプリ: Ventoy-UI ---

@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.4.3.1**
+現在のバージョン: **v.4.4.0**
+
+## v.4.4.0 の主な変更点
+
+- 「アプリ/設定」に「スピードテスト」カードを追加しました。Ookla 公式 Speedtest CLI をインストールし、日本のサーバーで下り/上り速度・Ping・ジッタ・パケットロスを計測して結果を表示します。
 
 ## v.4.3.1 の主な変更点
 
@@ -34,7 +38,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 
 ## serv-UI からの主な変更点
 
-| 項目 | serv-UI (Ubuntu) | cachy-UI (CachyOS / v.4.3.1) |
+| 項目 | serv-UI (Ubuntu) | cachy-UI (CachyOS / v.4.4.0) |
 |------|------------------|------------------------------|
 | パッケージ管理 | apt (`apt update/upgrade`, dpkg修復) | pacman (`pacman -Qu/-Syu/-Syyu`, キーリング修復, 孤立パッケージ削除) + AUR / Flatpak 更新 (cachy-update 相当) |
 | ブートローダ編集 | GRUB編集 (`/etc/grub.d/40_custom` + `update-grub` + `grub-reboot`) | Limine編集 (`/boot/limine.conf` の `/+ISO Boot` + `/boot/isos/` カーネル取り出し。即時反映) |
@@ -69,6 +73,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 | バックアップ/復元 | /iso 内の Clonezilla Live ISO からカーネルを取り出して Limine 起動する無人パーティションバックアップ・復元 (cachyos-clonezilla-auto 方式)。SourceForge から Clonezilla Live ISO を選択・ダウンロードして /iso に保存可能 |
 | Snapper | snapper スナップショットの一覧・作成・復元 (rollback)・削除、複数一括削除、設定 (保持数など) とサブボリュームの管理 |
 | アプリ/設定 | よく使うアプリ (日本語入力・Chrome・Edge・Thunderbird・LibreOffice・VLC・SSH・リモートデスクトップ) のチェック式一括インストールとデスクトップショートカット作成。日本語入力は同梱の `cachyos-mozcjp.sh` を実行。同梱 Ventoy-UI の導入、OpenCode Desktop の導入 (pacman + Tailscale Serve の HTTPS:3379 でテールネット内のみ公開) とペアリングリンク・パスワード表示、ノートPCの蓋閉じスリープ抑止、pacman ロックファイル削除、旧 simdjson への切り戻し |
+| スピードテスト | Ookla 公式 Speedtest CLI のインストールと、日本のサーバーでの回線速度計測 (下り/上り・Ping・ジッタ・パケットロス・結果 URL を表示) |
 | cachy-UI一括管理 | Tailnet内で稼働中のcachy-UI (3355) を自動検出して一覧表示。ピン留めしたサーバーをページ上部に固定表示し、更新間隔 (5秒〜1分) やタブ非表示時の更新停止を設定可能。ホスト名クリックで新しいタブで開く |
 | システム操作 | cachy-UIの再起動・アップデート、PC本体の再起動・シャットダウン |
 
