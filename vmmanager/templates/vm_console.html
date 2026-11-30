@@ -63,8 +63,6 @@ let rfb = null;
 let screenOffOverlay = null;
 let reconnectTimer = null;
 let wsPort = null;
-let failCount = 0;
-const MAX_FAIL_RETRIES = 3;
 
 function setStatus(text, cls) {
     statusEl.textContent = text;
@@ -79,7 +77,6 @@ function setButtons(connected) {
 
 async function connect() {
     try {
-        failCount = 0;
         setStatus('プロキシ起動中...', 'connecting');
         const resp = await fetch(`/api/vm/${encodeURIComponent(vmName)}/console-proxy`, { method: 'POST' });
         const data = await resp.json();
@@ -100,30 +97,19 @@ async function connect() {
         rfb.compressionLevel = 2;
         rfb.clipViewport = true;
 
-        rfb.addEventListener('connected', () => {
+        rfb.addEventListener('connect', () => {
             setStatus('接続済み', 'connected');
             loading.style.display = 'none';
             setButtons(true);
         });
-        rfb.addEventListener('disconnected', (e) => {
+        rfb.addEventListener('disconnect', (e) => {
             const detail = e.detail || {};
-            const reason = detail.reason || '';
-            if (reason === 'Server disconnected') {
-                setStatus('切断 - 再接続中...', 'connecting');
-                scheduleReconnect(1000);
-            } else {
+            if (detail.clean) {
                 setStatus('切断', 'error');
                 setButtons(false);
-            }
-        });
-        rfb.addEventListener('failed', () => {
-            if (failCount < MAX_FAIL_RETRIES) {
-                failCount++;
-                setStatus(`接続失敗 - 再試行中 (${failCount}/${MAX_FAIL_RETRIES})...`, 'connecting');
-                setTimeout(() => { cleanup(); connect(); }, 1200);
             } else {
-                setStatus('接続失敗', 'error');
-                setButtons(false);
+                setStatus('切断 - 再接続中...', 'connecting');
+                scheduleReconnect(1000);
             }
         });
     } catch (e) {

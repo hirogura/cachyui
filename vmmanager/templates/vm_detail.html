@@ -1640,9 +1640,8 @@ function showVncStopped() {
 
 function cleanupRfb() {
     if (rfb) {
-        rfb.removeEventListener('connected', onConnected);
-        rfb.removeEventListener('disconnected', onDisconnected);
-        rfb.removeEventListener('failed', onFailed);
+        rfb.removeEventListener('connect', onConnected);
+        rfb.removeEventListener('disconnect', onDisconnected);
         rfb.disconnect();
         rfb = null;
     }
@@ -1655,11 +1654,6 @@ function onConnected() {
 
 function onDisconnected() {
     setVncStatus('切断 - 再接続中...', '#f39c12');
-    scheduleReconnect();
-}
-
-function onFailed() {
-    setVncStatus('接続失敗 - 再試行中...', '#e74c3c');
     scheduleReconnect();
 }
 
@@ -1694,9 +1688,8 @@ async function connectVnc() {
             wsProtocols: ['binary'],
         });
 
-        rfb.addEventListener('connected', onConnected);
-        rfb.addEventListener('disconnected', onDisconnected);
-        rfb.addEventListener('failed', onFailed);
+        rfb.addEventListener('connect', onConnected);
+        rfb.addEventListener('disconnect', onDisconnected);
         vncAttachSpecialKeyHandlers();
         rfb.scaleViewport = true;
         rfb.resizeSession = isResizeEnabled();

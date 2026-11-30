@@ -2552,8 +2552,8 @@ async def vmmanager_proxy(request: Request, asset_path: str):
     )
 
 
-async def _vmmanager_ws_relay(websocket: WebSocket, uri: str):
-    await websocket.accept()
+async def _vmmanager_ws_relay(websocket: WebSocket, uri: str, subprotocol: str | None = None):
+    await websocket.accept(subprotocol=subprotocol)
     cookie = websocket.headers.get("cookie")
     extra_headers = {"Cookie": cookie} if cookie else None
     try:
@@ -2614,7 +2614,14 @@ async def vmmanager_websockify(websocket: WebSocket):
     uri = f"ws://127.0.0.1:{VMMANAGER_WEBSOCKIFY_PORT}/"
     if websocket.url.query:
         uri += "?" + websocket.url.query
-    await _vmmanager_ws_relay(websocket, uri)
+    # noVNC は binary サブプロトコルを要求する。ブラウザは要求した
+    # サブプロトコルが応答されないとハンドシェイクを失敗させるため、
+    # 中継側でも同じ値を返す (websockify の CompatibleWebSocket と同等)。
+    offered = [
+        p.strip() for p in websocket.headers.get("sec-websocket-protocol", "").split(",")
+    ]
+    subprotocol = "binary" if "binary" in offered else None
+    await _vmmanager_ws_relay(websocket, uri, subprotocol)
 
 
 @app.get("/api/diskmanager/status")
