@@ -5034,23 +5034,33 @@ def _probe_content_length(url: str) -> int | None:
         return None
 
 
-async def _iso_download_worker(proc: asyncio.subprocess.Process, dest: str) -> None:
+async def _iso_download_worker(proc: asyncio.subprocess.Process, part: str, dest: str) -> None:
     global _iso_dl_proc
     try:
         _, stderr = await proc.communicate()
         rc = proc.returncode
         async with _iso_dl_lock:
             if rc == 0:
-                _iso_dl_state["success"] = True
-                _iso_dl_state["log"] = ""
+                # ダウンロード完了後に .part を正式なファイル名へ変更する
+                mv = await run_cmd(_sudo(f"mv -f {shlex.quote(part)} {shlex.quote(dest)}"))
+                if mv["returncode"] == 0:
+                    _iso_dl_state["success"] = True
+                    _iso_dl_state["log"] = ""
+                else:
+                    _iso_dl_state["success"] = False
+                    _iso_dl_state["log"] = mv["stderr"].strip() or "保存先への移動に失敗しました"
             else:
                 _iso_dl_state["success"] = False
+                err_lines = [l.strip() for l in stderr.decode("utf-8", errors="replace").splitlines() if l.strip()]
                 if _iso_dl_state["cancelled"]:
                     _iso_dl_state["log"] = "キャンセルしました"
+                elif rc == 4 and not err_lines:
+                    _iso_dl_state["log"] = "ネットワークエラー (wget exit code 4)。接続を確認して再度ダウンロードしてください (途中から再開します)"
                 else:
-                    err_lines = [l for l in stderr.decode("utf-8", errors="replace").splitlines() if l.strip()]
                     _iso_dl_state["log"] = err_lines[-1] if err_lines else f"wget exit code {rc}"
-                await run_cmd(_sudo(f"rm -f {shlex.quote(dest)}"))
+                # 失敗しても .part を残し、再試行時に --continue で再開できるようにする
+                if _iso_dl_state["cancelled"] or not os.path.exists(part) or os.path.getsize(part) == 0:
+                    await run_cmd(_sudo(f"rm -f {shlex.quote(part)}"))
             _iso_dl_state["running"] = False
     except Exception as e:
         async with _iso_dl_lock:
@@ -5080,15 +5090,21 @@ async def _start_iso_download(url: str, filename: str) -> dict:
     async with _iso_dl_lock:
         if _iso_dl_state["running"]:
             return {"success": False, "message": "ダウンロードが既に実行中です"}
+        # 失敗時に残した .part があれば --continue で途中から再開する
+        part = dest + ".part"
+        cmd = _sudo(
+            f"wget --no-verbose --continue --tries=3 --timeout=60 "
+            f"-O {shlex.quote(part)} {shlex.quote(url)}"
+        )
         proc = await asyncio.create_subprocess_shell(
-            _sudo(f"wget -q --tries=3 --timeout=60 -O {shlex.quote(dest)} {shlex.quote(url)}"),
+            cmd,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
         )
         _iso_dl_proc = proc
-        _reset_iso_dl_state(running=True, filename=filename, path=dest, total=total)
-        asyncio.create_task(_iso_download_worker(proc, dest))
+        _reset_iso_dl_state(running=True, filename=filename, path=part, total=total)
+        asyncio.create_task(_iso_download_worker(proc, part, dest))
     return {"success": True, "filename": filename}
 
 
