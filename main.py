@@ -49,7 +49,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="4.2.0")
+app = FastAPI(title="cachy-UI", version="4.3.0")
 
 
 @app.middleware("http")
@@ -3038,7 +3038,7 @@ async def remotedesktop_jet(websocket: WebSocket):
 # ============================================================
 # 7.x Webアプリ: Ventoy-UI (https://github.com/hirogura/ventoy-ui.git)
 # ============================================================
-# デスクトップアプリ (pacman等) とは異なり、/opt/ventoy-ui に clone して
+# デスクトップアプリ (pacman等) とは異なり、workspace 配下に配置して
 # systemd サービス (ventoy-ui) として常駐させ、Tailscale Serve 経由で使う Webアプリ。
 VENTOY_UI_DIR = (
     Path(get_primary_user()[1]) / "workspace" / "ventoyui" / "ventoyui-main"

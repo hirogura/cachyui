@@ -40,5 +40,11 @@ if [[ -d "$SRC/novnc/core" && -d "$NOVNC_DIR" ]]; then
   cp -a "$SRC/novnc/." "$NOVNC_DIR/"
 fi
 
+if [[ -f "$SRC/vm-manage.service" && -d /etc/systemd/system ]]; then
+  sed "s|__VMMANAGER_DIR__|$DEST|g" "$SRC/vm-manage.service" \
+    > /etc/systemd/system/vm-manage.service
+  systemctl daemon-reload
+fi
+
 systemctl restart vm-manage.service
 echo "VM Manager を反映し、サービスを再起動しました。"

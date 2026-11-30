@@ -3,7 +3,12 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v4.2.0**
+現在のバージョン: **v4.3.0**
+
+## v4.3.0 の主な変更点
+
+- 同梱アプリ (selfcode / VM Manager / Easy LXD / SelfRDP / Ventoy-UI / Disk Manager) が利用するデータ置き場を、すべて `~/workspace` 配下に統一しました。VM イメージの libvirt プール、LXD 共有データ、selfcode の設定・beacon データ、SelfRDP のプロファイルなどが対象です。
+- 既存環境の `/opt` に残っているデータは新置き場へ自動移行し、旧パスは後方互換の検出・移行元としてのみ扱います。
 
 ## v4.2.0 の主な変更点
 
@@ -25,7 +30,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 
 ## serv-UI からの主な変更点
 
-| 項目 | serv-UI (Ubuntu) | cachy-UI (CachyOS / v4.2.0) |
+| 項目 | serv-UI (Ubuntu) | cachy-UI (CachyOS / v4.3.0) |
 |------|------------------|------------------------------|
 | パッケージ管理 | apt (`apt update/upgrade`, dpkg修復) | pacman (`pacman -Qu/-Syu/-Syyu`, キーリング修復, 孤立パッケージ削除) + AUR / Flatpak 更新 (cachy-update 相当) |
 | ブートローダ編集 | GRUB編集 (`/etc/grub.d/40_custom` + `update-grub` + `grub-reboot`) | Limine編集 (`/boot/limine.conf` の `/+ISO Boot` + `/boot/isos/` カーネル取り出し。即時反映) |
@@ -109,7 +114,18 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 | SelfRDP | `~/workspace/selfrdp/selfrdp-main` | 7171 / 7172 (ループバックのみ) | 「リモート操作」タブに内蔵 |
 | Ventoy-UI | `~/workspace/ventoyui/ventoyui-main` | 3363 | 別タブ (Tailscale Serve) |
 
-旧インストール先 (`/opt/lxd-data/selfcode` / `/opt/diskmanager` / `/opt/selfex` / `/opt/vm-manage` / `/opt/easy-lxd` / `/opt/selfrdp` / `/opt/ventoy-ui`) もインストール済みとして扱います。
+データ置き場もすべて `~/workspace` 配下に統一しています。
+
+| 用途 | 置き場 |
+|------|--------|
+| selfcode の設定・メモ・beacon データ | `~/workspace/selfcode/data/` |
+| LXD 共有データ (コンテナへマウント) | `~/workspace/lxd-data/` |
+| LXD ストレージプール | `~/workspace/easylxd/lxd-pool/` (既存環境は旧 `/opt/lxd-pool` を LXD が参照し続けるため、互換パスとして配置) |
+| libvirt の default プール | `~/workspace/vmmanager/vm/` |
+| SelfRDP の接続先プロファイル | `~/workspace/selfrdp/selfrdp-data/` |
+| Ventoy ダウンロード先 | `~/workspace/ventoyui/ventoy/` |
+
+旧インストール先 (`/opt/lxd-data/selfcode` / `/opt/diskmanager` / `/opt/selfex` / `/opt/vm-manage` / `/opt/easy-lxd` / `/opt/selfrdp` / `/opt/ventoy-ui`) もインストール済みとして扱い、旧データがある環境では自動的に新置き場へ移行します。
 
 **更新の流れ**: このリポジトリのソースを修正してコミット → 各環境で `git pull` → `sudo bash setup.sh` (または UI のセルフアップデート) を実行すると、同梱ソースがインストール先へ自動同期され、各サービスが再起動します。個別に反映したい場合は各タブの「アップデート」ボタン (`sync-*.sh`) を使ってください。`node_modules` / `venv` / `logs` / 生成された設定・シークレットは保持され、外部リポジトリへの取得は行いません。
 
