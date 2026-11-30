@@ -155,11 +155,12 @@ cd cachyui
 sudo bash setup.sh
 ```
 
-または `install.sh` をダウンロードして実行 (タイムゾーン設定・Tailscale 接続まで自動で行います):
+または `install.sh` を一時ファイルにダウンロードして実行 (タイムゾーン設定・Tailscale 接続まで自動で行います)。実行後に一時ファイルを削除するので、作業ディレクトリに古いスクリプトは残りません:
 
 ```bash
-curl -fsSL -o install.sh https://raw.githubusercontent.com/hirogura/cachyui/main/install.sh
-bash install.sh
+curl -fsSL -o /tmp/cachyui-install.sh https://raw.githubusercontent.com/hirogura/cachyui/main/install.sh
+bash /tmp/cachyui-install.sh
+rm -f /tmp/cachyui-install.sh
 ```
 
 オプション:
