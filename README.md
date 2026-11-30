@@ -203,9 +203,8 @@ sudo bash uninstall.sh
 以下のものが削除されます:
 
 - systemd サービス (cachyui.service)
-- sudoers 設定 (/etc/sudoers.d/cachyui-systemctl)
+- sudoers 設定 (プライマリユーザー用の `/etc/sudoers.d/<user>-nopasswd`)
 - アプリケーション (~/workspace/cachyui/cachyui-main)
-- cachyui ユーザー
 - Tailscale serve 設定 (HTTPS:3355)
 
 ※ 個人情報などのデータ (`~/workspace/cachyui/cachyui-data`) や各同梱アプリのインストール先・データは保持されます。

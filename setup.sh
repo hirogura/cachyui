@@ -31,7 +31,6 @@ CYAN='\033[0;36m'
 NC='\033[0m'
 
 APP_NAME="cachy-ui"
-APP_USER="cachyui"
 APP_PORT=3355
 REPO_URL="https://github.com/hirogura/cachyui.git"
 BRANCH="main"
@@ -215,71 +214,6 @@ else
     pacman-contrib parted dosfstools e2fsprogs
 fi
 
-# --- Create app user ---
-if ! id "$APP_USER" &>/dev/null; then
-  log "Creating user: $APP_USER"
-  useradd -r -m -s /bin/bash "$APP_USER"
-else
-  info "User $APP_USER already exists"
-fi
-
-# --- Sudoers: allow management commands for cachyui user ---
-SUDOERS_FILE="/etc/sudoers.d/cachyui-systemctl"
-log "Configuring sudoers for $APP_USER..."
-cat > "$SUDOERS_FILE" << 'EOF'
-# cachy-UI: allow management and maintenance commands without password
-Defaults:cachyui env_keep += "DEBIAN_FRONTEND"
-cachyui ALL=(ALL) NOPASSWD: /usr/bin/systemctl, \
-    /usr/bin/pacman, \
-    /usr/bin/checkupdates, \
-    /usr/bin/pacman-key, \
-    /usr/sbin/reboot, \
-    /sbin/reboot, \
-    /usr/bin/reboot, \
-    /usr/sbin/poweroff, \
-    /sbin/poweroff, \
-    /usr/bin/poweroff, \
-    /usr/bin/nmcli, \
-    /usr/sbin/wpa_cli, \
-    /usr/sbin/iw, \
-    /usr/bin/iw, \
-    /usr/bin/rfkill, \
-    /usr/sbin/ip, \
-    /usr/bin/ip, \
-    /usr/bin/mount, \
-    /usr/bin/umount, \
-    /usr/bin/findmnt, \
-    /usr/bin/lsblk, \
-    /usr/bin/blkid, \
-    /usr/bin/sfdisk, \
-    /usr/bin/partprobe, \
-    /usr/bin/parted, \
-    /usr/bin/snapper, \
-    /usr/sbin/snapper, \
-    /usr/bin/btrfs, \
-    /usr/sbin/btrfs, \
-    /usr/bin/limine-snapper-list, \
-    /usr/sbin/limine-snapper-list, \
-    /usr/bin/limine-snapper-restore, \
-    /usr/sbin/limine-snapper-restore, \
-    /usr/sbin/limine-snapper-sync, \
-    /usr/lib/limine/limine-snapper-sync, \
-    /usr/bin/ufw, \
-    /usr/sbin/ufw, \
-    /usr/bin/efibootmgr, \
-    /usr/bin/mokutil, \
-    /usr/bin/du, \
-    /usr/bin/df, \
-    /usr/bin/wget, \
-    /usr/bin/tailscale, \
-    /usr/bin/env, \
-    /usr/bin/su, \
-    /usr/bin/sudo
-EOF
-chmod 440 "$SUDOERS_FILE"
-
-visudo -cf "$SUDOERS_FILE" || err "Invalid sudoers file"
-
 # --- Sudoers for primary user (terminal access without password) ---
 if [[ -n "$PRIMARY_USER" ]]; then
   USER_SUDOERS="/etc/sudoers.d/${PRIMARY_USER}-nopasswd"
@@ -338,11 +272,11 @@ fi
 "$APP_DIR/venv/bin/pip" install --quiet -r "$APP_DIR/requirements.txt"
 
 # --- Set ownership ---
-# アプリ本体はユーザーが編集するワークスペースなので対象ユーザー所有にする
+# アプリ本体はユーザーが編集するワークスペースなのでプライマリユーザー所有にする
 if [[ -n "$PRIMARY_USER" ]] && id "$PRIMARY_USER" &>/dev/null; then
   chown -R "$PRIMARY_USER:$PRIMARY_USER" "$APP_DIR"
 else
-  chown -R "$APP_USER:$APP_USER" "$APP_DIR"
+  warn "プライマリユーザーを特定できませんでした。$APP_DIR の所有者は変更しません。"
 fi
 
 # --- Systemd service ---

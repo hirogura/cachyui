@@ -7,10 +7,9 @@
 # This script:
 # 1. Stops and disables the systemd service
 # 2. Removes the systemd service file
-# 3. Removes sudoers configuration
+# 3. Removes sudoers configuration created for the primary user
 # 4. Removes the app directory (~/workspace/cachyui/cachyui-main)
 # 5. Keeps personal data in ~/workspace/cachyui/cachyui-data
-# 6. Optionally removes the cachyui user
 # ============================================================
 
 set -euo pipefail
@@ -21,8 +20,6 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
-APP_USER="cachyui"
-SUDOERS_FILE="/etc/sudoers.d/cachyui-systemctl"
 SERVICE_FILE="/etc/systemd/system/cachyui.service"
 
 # インストール先は setup.sh と同じくプライマリユーザーのホーム配下
@@ -52,7 +49,6 @@ fi
 
 echo ""
 echo -e "${YELLOW}⚠  This will completely remove cachy-UI from this server.${NC}"
-echo -e "${YELLOW}   The cachyui user will also be removed.${NC}"
 echo ""
 read -p "Are you sure? (y/N): " CONFIRM
 if [[ "$CONFIRM" != "y" && "$CONFIRM" != "Y" ]]; then
@@ -83,12 +79,6 @@ if command -v tailscale &>/dev/null; then
   tailscale serve --https=3355 --bg off 2>/dev/null || true
 fi
 
-# --- Remove sudoers ---
-if [[ -f "$SUDOERS_FILE" ]]; then
-  log "Removing sudoers configuration..."
-  rm -f "$SUDOERS_FILE"
-fi
-
 # --- Remove primary user sudoers ---
 PRIMARY_USER=$(getent passwd 1000 | cut -d: -f1 2>/dev/null || echo "")
 if [[ -n "$PRIMARY_USER" && -f "/etc/sudoers.d/${PRIMARY_USER}-nopasswd" ]]; then
@@ -102,12 +92,6 @@ if [[ -d "$APP_DIR" ]]; then
   rm -rf "$APP_DIR"
 fi
 
-# --- Remove user ---
-if id "$APP_USER" &>/dev/null; then
-  log "Removing user: $APP_USER"
-  userdel -r "$APP_USER" 2>/dev/null || userdel "$APP_USER" 2>/dev/null || true
-fi
-
 # --- Done ---
 echo ""
 echo -e "${GREEN}============================================${NC}"
@@ -116,9 +100,8 @@ echo -e "${GREEN}============================================${NC}"
 echo ""
 echo -e "  ${CYAN}Removed:${NC}"
 echo -e "    - Systemd service: cachyui.service"
-echo -e "    - Sudoers: $SUDOERS_FILE"
+echo -e "    - Sudoers: /etc/sudoers.d/${PRIMARY_USER}-nopasswd"
 echo -e "    - Application: $APP_DIR"
-echo -e "    - User: $APP_USER"
 echo -e "    - Tailscale serve: HTTPS:3355"
 echo ""
 echo -e "  ${YELLOW}Kept:${NC}      $DATA_DIR (個人情報などのデータは保持されます)"
