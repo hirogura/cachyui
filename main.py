@@ -2124,7 +2124,7 @@ _VMMANAGER_WS_URL_RE = re.compile(
 )
 
 
-def _rewrite_vmmanager_body(content_type: str, raw: bytes) -> bytes:
+def _rewrite_vmmanager_body(content_type: str, raw: bytes, host: str | None = None) -> bytes:
     if not any(
         t in content_type
         for t in ("text/html", "javascript", "text/css", "application/json")
@@ -2143,17 +2143,20 @@ def _rewrite_vmmanager_body(content_type: str, raw: bytes) -> bytes:
     text = text.replace(
         "location.host}/ws/ssh/", f"location.host}}{VMMANAGER_PREFIX}/ws/ssh/"
     )
+    # JSON 応答の ws_url はアップストリームの request.host (127.0.0.1:8090) が入る。
+    # ブラウザが接続すべきは cachy-UI のオリジンなので、受け取った Host で差し替える。
+    # ここでパスも付与しておかないと、下の共通置換で /vmmanager/ が二重に付く。
+    if "application/json" in content_type and host:
+        text = re.sub(
+            r'("ws_url"\s*:\s*")wss?://[^"\/]+/websockify',
+            lambda m: f'{m.group(1)}wss://{host}{VMMANAGER_PREFIX}/websockify',
+            text,
+        )
     text = _VMMANAGER_WS_URL_RE.sub(
         lambda m: f"{m.group(1)}{VMMANAGER_PREFIX}/{m.group(2)}", text
     )
-    # JSON 応答の ws_url も書き換える (ファイルパスは対象にしない)
-    if "application/json" in content_type:
-        text = re.sub(
-            r'("ws_url"\s*:\s*"wss?://[^"\/]+)/websockify',
-            lambda m: f'{m.group(1)}{VMMANAGER_PREFIX}/websockify',
-            text,
-        )
-    else:
+    # JSON 以外は絶対パスを書き換える (ファイルパスは対象にしない)
+    if "application/json" not in content_type:
         text = _VMMANAGER_URL_RE.sub(
             lambda m: f"{m.group(1)}{VMMANAGER_PREFIX}/{m.group(2)}{m.group(0).split('/', 2)[2]}",
             text,
@@ -2538,7 +2541,7 @@ async def vmmanager_proxy(request: Request, asset_path: str):
         raise HTTPException(status_code=502, detail=f"VM Manager に接続できません: {exc}")
 
     content_type = _response_header(resp_headers, "Content-Type")
-    raw = _rewrite_vmmanager_body(content_type, raw)
+    raw = _rewrite_vmmanager_body(content_type, raw, request.headers.get("host"))
     out_headers = {
         k: v for k, v in resp_headers.items() if k.lower() not in excluded
     }
