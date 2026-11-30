@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v4.3.0**
+現在のバージョン: **v.4.3.1**
+
+## v.4.3.1 の主な変更点
+
+- VM Manager のインストール時に、libvirt/QEMU 実行ユーザーへストレージプールまでの親ディレクトリの通過権限 (ACL の `x`) を付与するようにしました。ホームディレクトリが `700` でも VM イメージにアクセスでき、`Cannot access storage file ... Permission denied` を回避できます。
 
 ## v4.3.0 の主な変更点
 
@@ -30,7 +34,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 
 ## serv-UI からの主な変更点
 
-| 項目 | serv-UI (Ubuntu) | cachy-UI (CachyOS / v4.3.0) |
+| 項目 | serv-UI (Ubuntu) | cachy-UI (CachyOS / v.4.3.1) |
 |------|------------------|------------------------------|
 | パッケージ管理 | apt (`apt update/upgrade`, dpkg修復) | pacman (`pacman -Qu/-Syu/-Syyu`, キーリング修復, 孤立パッケージ削除) + AUR / Flatpak 更新 (cachy-update 相当) |
 | ブートローダ編集 | GRUB編集 (`/etc/grub.d/40_custom` + `update-grub` + `grub-reboot`) | Limine編集 (`/boot/limine.conf` の `/+ISO Boot` + `/boot/isos/` カーネル取り出し。即時反映) |
