@@ -415,9 +415,18 @@ function renderPorts(ports) {
       ? `${p.processes.map(escapeHtml).join(', ')} <span class="muted">(PID ${p.pids.join(', ')})</span>`
       : '<span class="muted">-</span>';
     let access;
-    if (p.access === 'all') {
-      access = '<span class="badge badge-active">✅ 可能</span>';
-    } else if (p.access === 'limited') {
+    const lan = p.lan_access || p.access;
+    if (lan === 'lan') {
+      access = '<span class="badge badge-active">✅ LANから可能</span>';
+    } else if (lan === 'wan') {
+      access = '<span class="badge badge-active" title="WireGuard は WAN からも到達可能">✅ LAN/WANから可能</span>';
+    } else if (lan === 'tailnet') {
+      access = '<span class="badge badge-other">🔒 Tailnet経由のみ</span>';
+    } else if (lan === 'multicast') {
+      access = '<span class="badge badge-other" title="224.0.0.251:5353 / 239.255.255.250:1900 宛のみ許可">⚠️ マルチキャストのみ</span>';
+    } else if (lan === 'blocked') {
+      access = '<span class="badge badge-inactive">🔒 LANから不可 (FW)</span>';
+    } else if (lan === 'limited') {
       const label = addressLabel(p.address);
       access = label
         ? `<span class="badge badge-other" title="${escapeHtml(p.address)}">⚠️ ${escapeHtml(label)}経由のみ</span>`
@@ -428,7 +437,7 @@ function renderPorts(ports) {
     return `
       <tr>
         <td>${p.port}<span class="muted">/${p.proto}</span></td>
-        <td>${escapeHtml(p.address)}</td>
+        <td>${escapeHtml(p.address)}${p.scope ? `<span class="muted">%${escapeHtml(p.scope)}</span>` : ''}</td>
         <td>${proc}</td>
         <td>${access}</td>
       </tr>
