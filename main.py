@@ -2366,9 +2366,12 @@ async def easylxd_proxy(request: Request, asset_path: str):
         "content-length", "transfer-encoding", "connection",
         "content-encoding", "etag", "content-type", "location",
     }
+    # インスタンス作成の SSE は apt 更新や Tailscale 設定で数分かかるため、
+    # 既定の 30 秒で切れないよう長めのタイムアウトを使う。
+    upstream_timeout = 1800 if asset_path.startswith("api/") and asset_path.endswith("/stream") else 30
     try:
         resp = await asyncio.to_thread(
-            lambda: _SELFCODE_OPENER.open(upstream, timeout=30)
+            lambda: _SELFCODE_OPENER.open(upstream, timeout=upstream_timeout)
         )
     except urllib.error.HTTPError as exc:
         raw = exc.read()
