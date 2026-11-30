@@ -432,6 +432,9 @@ allow_virbr_firewall virbr0
 echo "[3/9] ストレージプールを設定中..."
 VM_DIR="$TARGET_HOME/workspace/vmmanager/vm"
 LEGACY_VM_DIR="/opt/vm"
+# 新パスでは親ディレクトリがまだ無いことがある。btrfs subvolume create は
+# 親が存在しないと失敗し、set -e でインストール全体が途中終了するため先に作成する。
+mkdir -p "$(dirname "$VM_DIR")"
 # Btrfs 上では VM イメージ用に $VM_DIR をサブボリューム化する (主に CachyOS 想定だが他 distro でも有効)。
 # 理由: (1) snapper 等の親スナップショットから除外して肥大化を防ぐ
 #       (2) COW/圧縮を無効化して qcow2/raw の断片化・速度低下を防ぐ
