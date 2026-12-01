@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.4.4.0**
+現在のバージョン: **v.4.4.1**
+
+## v.4.4.1 の主な変更点
+
+- 「ディスク」-「ディスク情報」のマウント表示で、btrfs のように 1 つのパーティションが複数マウントされている場合にルート (`/`) を優先して表示するようにしました。LXD のストレージプール等がマウント先として表示される問題を修正しています（Disk Manager 側も同様）。
 
 ## v.4.4.0 の主な変更点
 
@@ -38,7 +42,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 
 ## serv-UI からの主な変更点
 
-| 項目 | serv-UI (Ubuntu) | cachy-UI (CachyOS / v.4.4.0) |
+| 項目 | serv-UI (Ubuntu) | cachy-UI (CachyOS / v.4.4.1) |
 |------|------------------|------------------------------|
 | パッケージ管理 | apt (`apt update/upgrade`, dpkg修復) | pacman (`pacman -Qu/-Syu/-Syyu`, キーリング修復, 孤立パッケージ削除) + AUR / Flatpak 更新 (cachy-update 相当) |
 | ブートローダ編集 | GRUB編集 (`/etc/grub.d/40_custom` + `update-grub` + `grub-reboot`) | Limine編集 (`/boot/limine.conf` の `/+ISO Boot` + `/boot/isos/` カーネル取り出し。即時反映) |

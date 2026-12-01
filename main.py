@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.4.4.0")
+app = FastAPI(title="cachy-UI", version="v.4.4.1")
 
 
 @app.middleware("http")
@@ -1895,6 +1895,18 @@ def _disk_fmt_bytes(n):
     return f"{n} B"
 
 
+def _disk_preferred_mountpoint(node: dict) -> str:
+    """lsblk の MOUNTPOINTS (複数形) から表示用マウント先を選ぶ。ルート (/) を最優先。"""
+    points = node.get("mountpoints")
+    if isinstance(points, list):
+        points = [str(p).strip() for p in points if str(p).strip()]
+        if "/" in points:
+            return "/"
+        if points:
+            return points[0]
+    return str(node.get("mountpoint") or "").strip()
+
+
 def _disk_is_system_mountpoint(mp: str) -> bool:
     if not mp or mp.startswith("["):
         return False
@@ -2001,15 +2013,21 @@ async def _disk_part_number(disk: str, part: str):
 @app.get("/api/disks/info")
 async def disks_info():
     """ディスク＋パーティション＋空き領域の一覧 (Disk Manager のパーティション操作と同構成・表示専用)。"""
-    lsblk_res = await run_cmd(
-        "lsblk -J -b -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,LABEL,UUID,PARTLABEL,PARTTYPE,PARTUUID,"
-        "FSUSED,FSAVAIL,FSUSE%,MODEL,SERIAL,TRAN,PARTTYPE 2>/dev/null",
-        timeout=10,
-    )
+    lsblk_cols = ("NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MOUNTPOINTS,LABEL,UUID,PARTLABEL,PARTTYPE,"
+                  "PARTUUID,FSUSED,FSAVAIL,FSUSE%,MODEL,SERIAL,TRAN")
+    lsblk_res = await run_cmd(f"lsblk -J -b -o {lsblk_cols} 2>/dev/null", timeout=10)
     try:
         blk_data = json.loads(lsblk_res["stdout"] or "{}")
     except (json.JSONDecodeError, KeyError):
-        return {"devices": []}
+        blk_data = {}
+    if lsblk_res["returncode"] != 0 and not blk_data.get("blockdevices"):
+        # 古い util-linux は MOUNTPOINTS 列に非対応のため、単数形で再試行する
+        lsblk_res = await run_cmd(
+            f"lsblk -J -b -o {lsblk_cols.replace('MOUNTPOINTS,', '')} 2>/dev/null", timeout=10)
+        try:
+            blk_data = json.loads(lsblk_res["stdout"] or "{}")
+        except (json.JSONDecodeError, KeyError):
+            return {"devices": []}
 
     sys_disk = await _disk_system_disk()
     sys_parts = await _disk_system_partitions()
@@ -2043,7 +2061,7 @@ async def disks_info():
                 csize = int(child.get("size", 0) or 0)
             except Exception:
                 csize = 0
-            cmount = child.get("mountpoint") or ""
+            cmount = _disk_preferred_mountpoint(child)
             if cmount:
                 has_mount = True
             try:
