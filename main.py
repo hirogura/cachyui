@@ -3327,6 +3327,27 @@ async def speedtest_run():
 OPENCODE_DESKTOP_SERVE_PORT = 3379
 
 
+@app.get("/api/opencode-desktop/user")
+async def opencode_desktop_user():
+    """OpenCode サービスを起動すべきプライマリユーザーを返す。
+
+    root で起動すると 49374 を root が占有し、ユーザーの OpenCode Desktop が
+    接続できなくなる (「このサーバーにアクセスできません」) ため、
+    インストール側では必ずここで解決したユーザーを使う。
+    """
+    username, home, _shell = get_primary_user()
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return {"success": False, "message": f"ユーザー {username} が見つかりません。"}
+    if username == "root" or uid < 1000:
+        return {"success": False,
+                "message": "ログインユーザーを特定できませんでした。root で起動しないためインストールを中止します。"}
+    runtime = f"/run/user/{uid}"
+    return {"success": True, "username": username, "home": home, "uid": uid,
+            "runtime_dir": runtime if os.path.isdir(runtime) else ""}
+
+
 def _opencode_bin() -> str:
     """service / pair に対応する opencode を解決して返す。
 
@@ -3397,6 +3418,21 @@ async def opencode_desktop_password():
 @app.get("/api/opencode-desktop/url")
 async def opencode_desktop_url():
     """Tailscale Serve 経由の OpenCode Web UI URL を返す。"""
+    # Serve が未設定のときに URL だけ返すと、ブラウザで
+    # 「このサーバーにアクセスできません」になって原因が分からない。
+    ts = await run_cmd("tailscale serve status --json 2>/dev/null", timeout=5)
+    try:
+        cfg = json.loads(ts["stdout"])
+        tcp = (cfg.get("TCP") or {}).get(str(OPENCODE_DESKTOP_SERVE_PORT))
+        web = any(f":{OPENCODE_DESKTOP_SERVE_PORT}" in name
+                  for name in (cfg.get("Web") or {}))
+        if not tcp and not web:
+            return {"success": False,
+                    "message": f"Tailscale Serve の {OPENCODE_DESKTOP_SERVE_PORT} 番が設定されていません。"
+                               "「OpenCode Desktopをインストール」を再実行してください。"}
+    except (json.JSONDecodeError, AttributeError, TypeError):
+        pass  # 設定を読めない場合はホスト名から URL を返す (従来動作)
+
     url = await _tailscale_https_url(OPENCODE_DESKTOP_SERVE_PORT)
     if not url:
         return {"success": False,

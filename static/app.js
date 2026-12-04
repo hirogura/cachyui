@@ -3801,8 +3801,32 @@ async function openVentoyUI() {
 // serve 設定の変更は root または tailscale operator しかできないため sudo で実行する
 // (非 operator ユーザーだと "Access denied: serve config denied" になる)。
 async function installOpenCodeDesktop() {
+  // どのユーザーでサービスを起動するかはバックエンドの get_primary_user() に合わせる。
+  // 以前はシェル側で UID 1000 を探し、見つからないと id -un (root の場合あり) に
+  // フォールバックしていたため、root が 49374 を占有して「開く」が失敗していた。
+  let principal;
+  try {
+    const resp = await fetch('/api/opencode-desktop/user');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (!data.success) throw new Error(data.message || 'プライマリユーザーを取得できませんでした');
+    principal = data;
+  } catch (e) {
+    showOpenCodeError(`プライマリユーザーの取得に失敗しました: ${e.message}`);
+    return;
+  }
+  // sh -c '...' の引用を壊さないよう、ユーザー名とホームは安全な文字だけ許可する。
+  if (!/^[A-Za-z0-9._-]+$/.test(principal.username)
+      || !/^\/[A-Za-z0-9._\/-]+$/.test(principal.home)
+      || (principal.runtime_dir && !/^\/run\/user\/[0-9]+$/.test(principal.runtime_dir))
+      || !Number.isInteger(principal.uid) || principal.uid < 1000) {
+    showOpenCodeError(`プライマリユーザーの情報が想定外です: ${principal.username} ${principal.home}`);
+    return;
+  }
+
   if (!confirm('OpenCode Desktopをインストールしますか？\n\n'
       + 'pacman で opencode / opencode-desktop を導入し、ログイン時の自動起動を設定します。\n'
+      + `既存のサービスを停止し、必ずログインユーザー (${principal.username}) で起動し直します。\n`
       + 'その後、Tailscale Serve で HTTPS の 3379 番をローカルの 49374 へプロキシします。\n'
       + '公開先はテールネットのみで、LAN や HTTP には公開しません。既存の Serve 設定は変更しません。\n'
       + '処理はターミナルで実行されます。')) return;
@@ -3814,17 +3838,22 @@ async function installOpenCodeDesktop() {
     + "'X-KDE-Autostart=true' 'X-GNOME-Autostart-enabled=true' "
     + '> "$HOME/.config/autostart/opencode-desktop.desktop"';
   // PATH の先頭に古い CLI (service 無し) が残っていても動くように pacman 版を優先する。
-  // bash 固有の代入・コマンド置換を sh -c 内に閉じ込め、fish 等にも貼り付けられるようにする。
-  // root のターミナルから起動したサービスが 49374 を占有しているとユーザーの
-  // デスクトップアプリが起動できないため、必ずプライマリユーザーで起動し直す。
+  // bash 固有の代入・コマンド置換を sh -c 内に閉じ込み、fish 等にも貼り付けられるようにする。
+  // root で動いている古いサービスを止めてから、必ずプライマリユーザーで作り直す。
+  const asUser = (cmd) => `sudo -u "${principal.username}" `
+    + `env HOME="${principal.home}" `
+    + (principal.runtime_dir ? `XDG_RUNTIME_DIR="${principal.runtime_dir}" ` : '')
+    + cmd;
   const serviceCmd = "sh -c '"
-    + "U=$(getent passwd 1000 | cut -d: -f1); [ -n \"$U\" ] || U=$(id -un); "
-    + "H=$(getent passwd \"$U\" | cut -d: -f6); "
-    + "B=/usr/bin/opencode; [ -x \"$B\" ] || B=opencode; "
-    + "sudo \"$B\" service stop >/dev/null 2>&1 || true; "
-    + "sudo -u \"$U\" env HOME=\"$H\" XDG_RUNTIME_DIR=\"/run/user/$(id -u \"$U\")\" \"$B\" service stop >/dev/null 2>&1 || true; "
-    + "sudo -u \"$U\" env HOME=\"$H\" XDG_RUNTIME_DIR=\"/run/user/$(id -u \"$U\")\" \"$B\" service start; "
-    + "sudo -u \"$U\" env HOME=\"$H\" XDG_RUNTIME_DIR=\"/run/user/$(id -u \"$U\")\" \"$B\" service status"
+    + 'B=/usr/bin/opencode; [ -x "$B" ] || B=opencode; '
+    + 'sudo "$B" service stop >/dev/null 2>&1 || true; '
+    + asUser('"$B" service stop >/dev/null 2>&1 || true; ')
+    // root サービスが再起動してポートを取り直す環境もあるため、空くまで少し待つ。
+    + 'i=0; while [ $i -lt 5 ]; do '
+    + 'ss -ltn "sport = :49374" 2>/dev/null | grep -q ":49374" || break; '
+    + 'sleep 1; i=$((i+1)); done; '
+    + asUser('"$B" service start; ')
+    + asUser('"$B" service status')
     + "'";
   // serve 設定はサービスの成否に縛られないよう別の行で実行する (途中で止まると未設定になるため)。
   const installCmd = [
@@ -3834,7 +3863,7 @@ async function installOpenCodeDesktop() {
     autostartCmd,
     serviceCmd,
   ].join(' && ') + '\n'
-    + 'sudo tailscale serve --bg --https=3379 49374\n'
+    + 'sudo tailscale serve --bg --https=3379 http://127.0.0.1:49374\n'
     + 'sudo tailscale serve status\n';
 
   await sendToTerminal(

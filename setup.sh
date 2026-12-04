@@ -361,18 +361,26 @@ if [[ -n "$PRIMARY_USER" ]] && id "$PRIMARY_USER" &>/dev/null; then
   if [[ -n "$OC_BIN" ]]; then
     OC_HOME=$(getent passwd "$PRIMARY_USER" | cut -d: -f6)
     OC_UID=$(id -u "$PRIMARY_USER")
+    OC_RUNTIME="/run/user/$OC_UID"
+    OC_ENV=(env HOME="$OC_HOME")
+    # ユーザーセッションが無いと /run/user/<uid> が存在しないため、その場合は渡さない。
+    [[ -d "$OC_RUNTIME" ]] && OC_ENV+=("XDG_RUNTIME_DIR=$OC_RUNTIME")
     # 古い root 所有サービス (および既存のユーザーサービス) を停止してから作り直す。
     "$OC_BIN" service stop >/dev/null 2>&1 || true
-    sudo -u "$PRIMARY_USER" env HOME="$OC_HOME" XDG_RUNTIME_DIR="/run/user/$OC_UID" \
+    sudo -u "$PRIMARY_USER" "${OC_ENV[@]}" "$OC_BIN" service stop >/dev/null 2>&1 || true
+    # root サービスが勝手に再起動してポートを取り直す環境もあるため、空くまで待つ。
+    for _ in 1 2 3 4 5; do
+      ss -ltn 'sport = :49374' 2>/dev/null | grep -q ':49374' || break
       "$OC_BIN" service stop >/dev/null 2>&1 || true
-    if sudo -u "$PRIMARY_USER" env HOME="$OC_HOME" XDG_RUNTIME_DIR="/run/user/$OC_UID" \
-        "$OC_BIN" service start >/dev/null 2>&1; then
+      sleep 1
+    done
+    if sudo -u "$PRIMARY_USER" "${OC_ENV[@]}" "$OC_BIN" service start >/dev/null 2>&1; then
       log "OpenCode サービスを $PRIMARY_USER で起動しました (49374)"
     else
       warn "OpenCode サービスを $PRIMARY_USER で起動できませんでした"
     fi
     if [[ $TAILSCALE_CONNECTED -eq 1 ]]; then
-      if tailscale serve --bg --https=3379 49374 >/dev/null 2>&1; then
+      if tailscale serve --bg --https=3379 http://127.0.0.1:49374 >/dev/null 2>&1; then
         log "Tailscale serve (HTTPS 3379 → 49374) を設定しました"
       else
         warn "Tailscale serve (3379) の設定に失敗しました"
