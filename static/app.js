@@ -3839,21 +3839,20 @@ async function installOpenCodeDesktop() {
     + '> "$HOME/.config/autostart/opencode-desktop.desktop"';
   // PATH の先頭に古い CLI (service 無し) が残っていても動くように pacman 版を優先する。
   // bash 固有の代入・コマンド置換を sh -c 内に閉じ込み、fish 等にも貼り付けられるようにする。
-  // root で動いている古いサービスを止めてから、必ずプライマリユーザーで作り直す。
+  // 既に 49374 が待ち受けていたらそのサービスそのものを使う。ここで service stop すると
+  // cachy-UI 自身の opencode サービスまで止まり、後続の Serve 設定まで到達しない。
   const asUser = (cmd) => `sudo -u "${principal.username}" `
     + `env HOME="${principal.home}" `
     + (principal.runtime_dir ? `XDG_RUNTIME_DIR="${principal.runtime_dir}" ` : '')
     + cmd;
   const serviceCmd = "sh -c '"
     + 'B=/usr/bin/opencode; [ -x "$B" ] || B=opencode; '
-    + 'sudo "$B" service stop >/dev/null 2>&1 || true; '
-    + asUser('"$B" service stop >/dev/null 2>&1 || true; ')
-    // root サービスが再起動してポートを取り直す環境もあるため、空くまで少し待つ。
-    + 'i=0; while [ $i -lt 5 ]; do '
-    + 'ss -ltn "sport = :49374" 2>/dev/null | grep -q ":49374" || break; '
-    + 'sleep 1; i=$((i+1)); done; '
+    + 'if ss -ltn "sport = :49374" 2>/dev/null | grep -q ":49374"; then '
+    + '  echo "ポート 49374 は既に待ち受け中です。既存のサービスを利用します。"; '
+    + 'else '
     + asUser('"$B" service start; ')
-    + asUser('"$B" service status')
+    + 'fi; '
+    + asUser('"$B" service status || true')
     + "'";
   // serve 設定はサービスの成否に縛られないよう別の行で実行する (途中で止まると未設定になるため)。
   const installCmd = [

@@ -351,10 +351,9 @@ else
   warn "ログイン後に 'sudo tailscale serve --bg --https $APP_PORT http://127.0.0.1:$APP_PORT' を実行してください。"
 fi
 
-# --- OpenCode バックグラウンドサービスの所有者をプライマリユーザーに統一 ---
-# root のターミナルから opencode service start を実行すると root 所有のサービスが
-# ポート 49374 を占有し、ユーザーで起動する OpenCode Desktop が
-# 「ローカルサーバーの起動中にエラー」になる。インストール済みの場合だけ補正する。
+# --- OpenCode バックグラウンドサービスの確認 ---
+# 49374 が空いていなければプライマリユーザーで起動する。既に待ち受けている場合は
+# cachy-UI 自身のサービスなので止めず、そのまま Tailscale Serve の対象にする。
 if [[ -n "$PRIMARY_USER" ]] && id "$PRIMARY_USER" &>/dev/null; then
   OC_BIN="/usr/bin/opencode"
   [[ -x "$OC_BIN" ]] || OC_BIN=$(command -v opencode 2>/dev/null || echo "")
@@ -365,16 +364,9 @@ if [[ -n "$PRIMARY_USER" ]] && id "$PRIMARY_USER" &>/dev/null; then
     OC_ENV=(env HOME="$OC_HOME")
     # ユーザーセッションが無いと /run/user/<uid> が存在しないため、その場合は渡さない。
     [[ -d "$OC_RUNTIME" ]] && OC_ENV+=("XDG_RUNTIME_DIR=$OC_RUNTIME")
-    # 古い root 所有サービス (および既存のユーザーサービス) を停止してから作り直す。
-    "$OC_BIN" service stop >/dev/null 2>&1 || true
-    sudo -u "$PRIMARY_USER" "${OC_ENV[@]}" "$OC_BIN" service stop >/dev/null 2>&1 || true
-    # root サービスが勝手に再起動してポートを取り直す環境もあるため、空くまで待つ。
-    for _ in 1 2 3 4 5; do
-      ss -ltn 'sport = :49374' 2>/dev/null | grep -q ':49374' || break
-      "$OC_BIN" service stop >/dev/null 2>&1 || true
-      sleep 1
-    done
-    if sudo -u "$PRIMARY_USER" "${OC_ENV[@]}" "$OC_BIN" service start >/dev/null 2>&1; then
+    if ss -ltn 'sport = :49374' 2>/dev/null | grep -q ':49374'; then
+      log "ポート 49374 は既に待ち受け中です。既存の OpenCode サービスを利用します"
+    elif sudo -u "$PRIMARY_USER" "${OC_ENV[@]}" "$OC_BIN" service start >/dev/null 2>&1; then
       log "OpenCode サービスを $PRIMARY_USER で起動しました (49374)"
     else
       warn "OpenCode サービスを $PRIMARY_USER で起動できませんでした"

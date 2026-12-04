@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.4.4.3**
+現在のバージョン: **v.4.4.4**
+
+## v.4.4.4 の主な変更点
+
+- OpenCode Desktop のインストール時に `opencode service stop` を実行していたため、cachy-UI 自身のサービスまで停止して Tailscale Serve の設定（3379 番）まで到達しない問題を修正しました。49374 が既に待ち受けている場合はそのサービスを利用し、サービスを停止しないようにしました。
 
 ## v.4.4.3 の主な変更点
 
