@@ -3813,21 +3813,29 @@ async function installOpenCodeDesktop() {
     + "'Icon=ai.opencode.desktop' 'StartupWMClass=ai.opencode.desktop' 'Categories=Development;' "
     + "'X-KDE-Autostart=true' 'X-GNOME-Autostart-enabled=true' "
     + '> "$HOME/.config/autostart/opencode-desktop.desktop"';
-  // PATH の先頭に古い CLI (service 無し) が残っていても動くように解決する。
-  // bash 固有の代入・コマンド置換を sh -c 内に閉じ込めることで、fish 等に
-  // 貼り付けた場合でもそのまま実行できるようにする。
-  const serviceCmd = "sh -c 'if [ -x /usr/bin/opencode ] && /usr/bin/opencode service --help >/dev/null 2>&1; "
-    + "then BIN=/usr/bin/opencode; else BIN=opencode; fi; "
-    + "\"$BIN\" service start && \"$BIN\" service status'";
+  // PATH の先頭に古い CLI (service 無し) が残っていても動くように pacman 版を優先する。
+  // bash 固有の代入・コマンド置換を sh -c 内に閉じ込め、fish 等にも貼り付けられるようにする。
+  // root のターミナルから起動したサービスが 49374 を占有しているとユーザーの
+  // デスクトップアプリが起動できないため、必ずプライマリユーザーで起動し直す。
+  const serviceCmd = "sh -c '"
+    + "U=$(getent passwd 1000 | cut -d: -f1); [ -n \"$U\" ] || U=$(id -un); "
+    + "H=$(getent passwd \"$U\" | cut -d: -f6); "
+    + "B=/usr/bin/opencode; [ -x \"$B\" ] || B=opencode; "
+    + "sudo \"$B\" service stop >/dev/null 2>&1 || true; "
+    + "sudo -u \"$U\" env HOME=\"$H\" XDG_RUNTIME_DIR=\"/run/user/$(id -u \"$U\")\" \"$B\" service stop >/dev/null 2>&1 || true; "
+    + "sudo -u \"$U\" env HOME=\"$H\" XDG_RUNTIME_DIR=\"/run/user/$(id -u \"$U\")\" \"$B\" service start; "
+    + "sudo -u \"$U\" env HOME=\"$H\" XDG_RUNTIME_DIR=\"/run/user/$(id -u \"$U\")\" \"$B\" service status"
+    + "'";
+  // serve 設定はサービスの成否に縛られないよう別の行で実行する (途中で止まると未設定になるため)。
   const installCmd = [
     'sudo pacman -Syu --noconfirm',
     'sudo pacman -S --noconfirm --needed opencode opencode-desktop',
     'mkdir -p "$HOME/.config/autostart"',
     autostartCmd,
     serviceCmd,
-    'sudo tailscale serve --bg --https=3379 49374',
-    'sudo tailscale serve status',
-  ].join(' && ') + '\n';
+  ].join(' && ') + '\n'
+    + 'sudo tailscale serve --bg --https=3379 49374\n'
+    + 'sudo tailscale serve status\n';
 
   await sendToTerminal(
     installCmd,

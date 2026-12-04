@@ -351,6 +351,36 @@ else
   warn "ログイン後に 'sudo tailscale serve --bg --https $APP_PORT http://127.0.0.1:$APP_PORT' を実行してください。"
 fi
 
+# --- OpenCode バックグラウンドサービスの所有者をプライマリユーザーに統一 ---
+# root のターミナルから opencode service start を実行すると root 所有のサービスが
+# ポート 49374 を占有し、ユーザーで起動する OpenCode Desktop が
+# 「ローカルサーバーの起動中にエラー」になる。インストール済みの場合だけ補正する。
+if [[ -n "$PRIMARY_USER" ]] && id "$PRIMARY_USER" &>/dev/null; then
+  OC_BIN="/usr/bin/opencode"
+  [[ -x "$OC_BIN" ]] || OC_BIN=$(command -v opencode 2>/dev/null || echo "")
+  if [[ -n "$OC_BIN" ]]; then
+    OC_HOME=$(getent passwd "$PRIMARY_USER" | cut -d: -f6)
+    OC_UID=$(id -u "$PRIMARY_USER")
+    # 古い root 所有サービス (および既存のユーザーサービス) を停止してから作り直す。
+    "$OC_BIN" service stop >/dev/null 2>&1 || true
+    sudo -u "$PRIMARY_USER" env HOME="$OC_HOME" XDG_RUNTIME_DIR="/run/user/$OC_UID" \
+      "$OC_BIN" service stop >/dev/null 2>&1 || true
+    if sudo -u "$PRIMARY_USER" env HOME="$OC_HOME" XDG_RUNTIME_DIR="/run/user/$OC_UID" \
+        "$OC_BIN" service start >/dev/null 2>&1; then
+      log "OpenCode サービスを $PRIMARY_USER で起動しました (49374)"
+    else
+      warn "OpenCode サービスを $PRIMARY_USER で起動できませんでした"
+    fi
+    if [[ $TAILSCALE_CONNECTED -eq 1 ]]; then
+      if tailscale serve --bg --https=3379 49374 >/dev/null 2>&1; then
+        log "Tailscale serve (HTTPS 3379 → 49374) を設定しました"
+      else
+        warn "Tailscale serve (3379) の設定に失敗しました"
+      fi
+    fi
+  fi
+fi
+
 # --- Done ---
 echo ""
 echo -e "${GREEN}============================================${NC}"
