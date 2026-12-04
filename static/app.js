@@ -3814,15 +3814,17 @@ async function installOpenCodeDesktop() {
     + "'X-KDE-Autostart=true' 'X-GNOME-Autostart-enabled=true' "
     + '> "$HOME/.config/autostart/opencode-desktop.desktop"';
   // PATH の先頭に古い CLI (service 無し) が残っていても動くように解決する。
-  const resolveOpencode = 'OC_BIN=$(if [ -x /usr/bin/opencode ] && /usr/bin/opencode service --help >/dev/null 2>&1; then printf %s /usr/bin/opencode; else printf %s opencode; fi)';
+  // bash 固有の代入・コマンド置換を sh -c 内に閉じ込めることで、fish 等に
+  // 貼り付けた場合でもそのまま実行できるようにする。
+  const serviceCmd = "sh -c 'if [ -x /usr/bin/opencode ] && /usr/bin/opencode service --help >/dev/null 2>&1; "
+    + "then BIN=/usr/bin/opencode; else BIN=opencode; fi; "
+    + "\"$BIN\" service start && \"$BIN\" service status'";
   const installCmd = [
     'sudo pacman -Syu --noconfirm',
     'sudo pacman -S --noconfirm --needed opencode opencode-desktop',
     'mkdir -p "$HOME/.config/autostart"',
     autostartCmd,
-    resolveOpencode,
-    '"$OC_BIN" service start',
-    '"$OC_BIN" service status',
+    serviceCmd,
     'sudo tailscale serve --bg --https=3379 49374',
     'sudo tailscale serve status',
   ].join(' && ') + '\n';

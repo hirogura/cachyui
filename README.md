@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.4.4.1**
+現在のバージョン: **v.4.4.2**
+
+## v.4.4.2 の主な変更点
+
+- 「アプリ/設定」の OpenCode Desktop インストールでターミナルに送信するコマンドを修正しました。opencode の実行ファイルを解決する処理を `sh -c` 内に閉じ込み、fish などのシェルに貼り付けても `=` の使用エラーで止まらないようにしました。
 
 ## v.4.4.1 の主な変更点
 
@@ -42,7 +46,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 
 ## serv-UI からの主な変更点
 
-| 項目 | serv-UI (Ubuntu) | cachy-UI (CachyOS / v.4.4.1) |
+| 項目 | serv-UI (Ubuntu) | cachy-UI (CachyOS / v.4.4.2) |
 |------|------------------|------------------------------|
 | パッケージ管理 | apt (`apt update/upgrade`, dpkg修復) | pacman (`pacman -Qu/-Syu/-Syyu`, キーリング修復, 孤立パッケージ削除) + AUR / Flatpak 更新 (cachy-update 相当) |
 | ブートローダ編集 | GRUB編集 (`/etc/grub.d/40_custom` + `update-grub` + `grub-reboot`) | Limine編集 (`/boot/limine.conf` の `/+ISO Boot` + `/boot/isos/` カーネル取り出し。即時反映) |
