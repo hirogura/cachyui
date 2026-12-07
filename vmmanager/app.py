@@ -5637,21 +5637,33 @@ def _sriov_find_pf():
 def _sriov_driver_state():
     """SR-IOV 対応 DKMS ドライバの導入状態を返す。
 
-    dkms 導入済みかつモジュールファイルが DKMS 配置 (updates/dkms) なら ready。
+    dkms の "added" はソース登録のみで導入完了ではないため、
+    実行中カーネル向けの "installed" とモジュールの DKMS 配置を ready 条件とする。
     実際に効くのはホスト再起動後 (読み込み中モジュールが差し替わるため)。"""
     import subprocess
 
+    kver = os.uname().release if hasattr(os, "uname") else ""
     info = {
         "dkms_installed": False,
+        "dkms_registered": False,
+        "running_kernel_installed": False,
         "dkms_status": "",
         "module_file": "",
         "module_is_dkms": False,
+        "kernel_release": kver,
         "ready": False,
     }
     try:
         r = subprocess.run(["dkms", "status"], capture_output=True, text=True, timeout=30)
         info["dkms_status"] = (r.stdout or "").strip()
-        info["dkms_installed"] = "i915-sriov" in info["dkms_status"]
+        for line in info["dkms_status"].splitlines():
+            if "i915-sriov" not in line:
+                continue
+            info["dkms_registered"] = True
+            if ": installed" in line:
+                info["dkms_installed"] = True
+                if kver and kver in line:
+                    info["running_kernel_installed"] = True
     except Exception:
         pass
     try:
@@ -5660,7 +5672,7 @@ def _sriov_driver_state():
         info["module_is_dkms"] = "dkms" in info["module_file"]
     except Exception:
         pass
-    info["ready"] = bool(info["dkms_installed"] and info["module_is_dkms"])
+    info["ready"] = bool(info["running_kernel_installed"] and info["module_is_dkms"])
     return info
 
 
@@ -6124,9 +6136,18 @@ def _sriov_install_driver():
         details.append(tail[-300:])
         return False, details, False
 
-    # 2. ドライバ本体 (導入済みならスキップ)
-    if _sriov_driver_state()["dkms_installed"]:
-        details.append("i915-sriov-dkms は導入済みのためダウンロードはスキップしました")
+    # 2. ドライバ本体 (パッケージ導入と DKMS ビルドは分けて扱う)
+    #    pacman の dkms フックは全カーネル向けにビルドするため時間がかかり
+    #    タイムアウトで途中で切れることがある。フックを一時無効化して
+    #    パッケージだけ入れ、実行中カーネル向けのみ dkms install する。
+    drv_state = _sriov_driver_state()
+    try:
+        r_q = _sriov_run(["pacman", "-Q", "i915-sriov-dkms"], timeout=60)
+        pkg_installed = r_q.returncode == 0
+    except Exception:
+        pkg_installed = False
+    if pkg_installed:
+        details.append("i915-sriov-dkms パッケージは導入済みのためダウンロードはスキップしました")
     else:
         try:
             import urllib.request as _urlreq
@@ -6155,15 +6176,75 @@ def _sriov_install_driver():
             req = _urlreq.Request(asset_url, headers={"User-Agent": "vm-manage-sriov"})
             with _urlreq.urlopen(req, timeout=300) as resp, open(pkg_path, "wb") as f:
                 _shutil.copyfileobj(resp, f)
-            r = _sriov_run(["pacman", "-U", "--noconfirm", pkg_path], timeout=1500)
+            # dkms フック (全カーネル向け autoinstall) を一時無効化してパッケージだけ入れる
+            hook_files = [
+                "/usr/share/libalpm/hooks/70-dkms-install.hook",
+                "/usr/share/libalpm/hooks/70-dkms-upgrade.hook",
+            ]
+            disabled_hooks = []
+            for hook in hook_files:
+                if os.path.isfile(hook):
+                    try:
+                        _sriov_run(["mv", hook, hook + ".vmm-disabled"], timeout=30)
+                        disabled_hooks.append(hook)
+                    except Exception:
+                        pass
+            try:
+                r = _sriov_run(["pacman", "-U", "--noconfirm", pkg_path], timeout=600)
+            finally:
+                for hook in disabled_hooks:
+                    try:
+                        _sriov_run(["mv", hook + ".vmm-disabled", hook], timeout=30)
+                    except Exception:
+                        pass
             tail = ((r.stdout or "") + (r.stderr or ""))[-800:]
             if r.returncode != 0:
                 details.append(f"pacman -U 失敗 (rc={r.returncode}): {tail[-400:]}")
                 return False, details, False
-            details.append("i915-sriov-dkms を導入しました (DKMS ビルド完了)")
+            details.append("i915-sriov-dkms パッケージを導入しました")
         except Exception as e:
             details.append(f"ドライバの取得・導入に失敗しました: {e}")
             return False, details, False
+
+    # 2b. 実行中カーネル向け DKMS ビルド (i915 + xe 両方ビルドするため数十分かかる場合がある)
+    drv_state = _sriov_driver_state()
+    if drv_state["running_kernel_installed"]:
+        details.append(f"実行中カーネル ({kver}) 向けの DKMS ビルドは完了済みです")
+    else:
+        mod_ver = ""
+        try:
+            for line in drv_state["dkms_status"].splitlines():
+                mm = _re.search(r"i915-sriov-dkms/([0-9][^\s,]*)", line)
+                if mm:
+                    mod_ver = mm.group(1)
+                    break
+        except Exception:
+            pass
+        if not mod_ver:
+            try:
+                entries = sorted(os.listdir("/var/lib/dkms/i915-sriov-dkms"))
+                mod_ver = entries[-1] if entries else ""
+            except OSError:
+                mod_ver = ""
+        if not mod_ver:
+            details.append("DKMS モジュール版を特定できませんでした (dkms add が未実施の可能性があります)")
+            return False, details, False
+        details.append(f"DKMS ビルド開始: i915-sriov-dkms/{mod_ver} for {kver} (数分かかる場合があります)")
+        try:
+            r = _sriov_run(["dkms", "install", "-m", "i915-sriov-dkms", "-v", mod_ver, "-k", kver], timeout=3600)
+        except Exception as e:
+            details.append(f"DKMS ビルドがタイムアウト/失敗しました: {e}")
+            return False, details, False
+        if r.returncode != 0:
+            tail = ((r.stdout or "") + (r.stderr or ""))[-800:]
+            details.append(f"DKMS ビルド失敗 (rc={r.returncode}): {tail[-400:]}")
+            make_log = f"/var/lib/dkms/i915-sriov-dkms/{mod_ver}/build/make.log"
+            if os.path.isfile(make_log):
+                log_tail = _sriov_read(make_log)[-1200:]
+                if log_tail:
+                    details.append(f"make.log 末尾:\n{log_tail}")
+            return False, details, False
+        details.append("DKMS ビルド・導入が完了しました")
 
     # 3. kernel cmdline (limine の場合のみ自動追記。それ以外は手順を表示)
     params = ["intel_iommu=on", "i915.enable_guc=3", "i915.max_vfs=7", "module_blacklist=xe"]

@@ -1088,8 +1088,10 @@ function renderSriov(d) {
     let html = '';
     html += `<div style="font-size:11px;margin-bottom:6px">PF: <span style="font-family:monospace">${pf.short || pf.pci_address || ''}</span> (ドライバ: ${pf.driver || 'なし'}) / 最大VF数: ${pf.total_vfs} / 現在のVF数: ${pf.num_vfs}</div>`;
     // ドライバ状態
-    if (drv.dkms_installed) {
-        html += `<div style="font-size:11px;margin-bottom:6px">SR-IOVドライバ: <span style="color:var(--success,#2a7)">導入済み</span>${drv.module_is_dkms ? '' : ' (モジュールパス未反映: ホスト再起動が必要です)'} <button type="button" class="btn btn-secondary btn-sm" onclick="installSriovDriver(this)">再導入</button></div>`;
+    if (drv.ready) {
+        html += `<div style="font-size:11px;margin-bottom:6px">SR-IOVドライバ: <span style="color:var(--success,#2a7)">導入済み</span> <button type="button" class="btn btn-secondary btn-sm" onclick="installSriovDriver(this)">再導入</button></div>`;
+    } else if (drv.dkms_registered) {
+        html += `<div style="font-size:11px;margin-bottom:6px">SR-IOVドライバ: <span style="color:var(--warning,#c90)">登録のみ（ビルド未完了）</span> <button type="button" class="btn btn-primary btn-sm" onclick="installSriovDriver(this)"><i class="fas fa-download"></i> SR-IOVドライバを導入</button></div>`;
     } else {
         html += `<div style="font-size:11px;margin-bottom:6px">SR-IOVドライバ: <span style="color:var(--warning,#c90)">未導入</span> <button type="button" class="btn btn-primary btn-sm" onclick="installSriovDriver(this)"><i class="fas fa-download"></i> SR-IOVドライバを導入</button></div>`;
     }
@@ -1146,7 +1148,7 @@ function sriovAlert(d, okMsg) {
 }
 
 function installSriovDriver(btn) {
-    if (!confirm('SR-IOV対応ドライバ (i915-sriov-dkms) を導入します。\nDKMSビルドとkernel cmdline変更、initramfs再構築を行い、ホスト再起動が必要になります。\n続行しますか？')) return;
+    if (!confirm('SR-IOV対応ドライバ (i915-sriov-dkms) を導入します。\nDKMSビルドとkernel cmdline変更、initramfs再構築を行い、ホスト再起動が必要になります。\nビルドには数分かかる場合があります。\n続行しますか？')) return;
     if (btn) { btn.disabled = true; btn.textContent = '導入中... (数分かかります)'; }
     fetch('/api/sriov/driver-install', {
         method: 'POST',
