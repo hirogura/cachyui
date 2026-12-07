@@ -230,7 +230,22 @@
                 {% endfor %}
             </select>
         </div>
+        <div class="form-group" style="margin:0;min-width:200px">
+            <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+                <select name="monitor_preset" onchange="onMonitorPreset(this)" {% if is_active %}disabled{% endif %} style="padding:4px 8px;font-size:11px">
+                    <option value="" {% if not vm_config.monitor_resolution %}selected{% endif %}>モニタ解像度: 自動</option>
+                    {% for r in ['1024x768','1280x720','1280x800','1600x900','1920x1080','2560x1440','3840x2160'] %}
+                    <option value="{{ r }}" {% if vm_config.monitor_resolution == r %}selected{% endif %}>{{ r }}</option>
+                    {% endfor %}
+                    <option value="custom" {% if vm_config.monitor_resolution and vm_config.monitor_resolution not in ['1024x768','1280x720','1280x800','1600x900','1920x1080','2560x1440','3840x2160'] %}selected{% endif %}>カスタム</option>
+                </select>
+                <input type="number" name="monitor_width" placeholder="幅" min="16" max="16384" value="{{ vm_config.monitor_resolution.split('x')[0] if 'x' in (vm_config.monitor_resolution or '') else '' }}" {% if is_active %}disabled{% endif %} style="width:64px;padding:4px 6px;font-size:11px">
+                <span style="font-size:11px">×</span>
+                <input type="number" name="monitor_height" placeholder="高さ" min="16" max="16384" value="{{ vm_config.monitor_resolution.split('x')[1] if 'x' in (vm_config.monitor_resolution or '') else '' }}" {% if is_active %}disabled{% endif %} style="width:64px;padding:4px 6px;font-size:11px">
+            </div>
+        </div>
     </div>
+    <p style="color:var(--text-muted);font-size:11px;margin-top:6px">モニタ解像度は virtio 系ビデオ（VirtIO / VirtIO Native Context）の起動時の初期解像度です。QXL/cirrus では無効です。</p>
     <p style="color:var(--text-muted);font-size:11px;margin-top:6px">「VirtIO Native Context」は Linux ゲスト（カーネル 6.14 以降 / 対応 Mesa）向けの高速化オプションです。選択時は egl-headless 表示＋共有メモリ＋hostmem/blob が有効化され、VNC/SPICE は併用できます。ホストの QEMU / virglrenderer が DRM native context に対応していない場合は起動に失敗するのでご注意ください。</p>
     <div id="vnc-options" style="{% if not vm_config.vnc_enabled %}display:none{% endif %};margin-top:8px">
         <div class="form-row" style="gap:8px">
@@ -469,6 +484,17 @@ document.getElementById('vm-form').addEventListener('change', function(e) {
 document.getElementById('spice_enabled').addEventListener('change', function() {
     document.getElementById('spice-options').style.display = this.checked ? 'block' : 'none';
 });
+
+function onMonitorPreset(sel) {
+    const f = sel.closest('form') || document;
+    const wInput = f.querySelector('[name="monitor_width"]');
+    const hInput = f.querySelector('[name="monitor_height"]');
+    if (!wInput || !hInput) return;
+    if (!sel.value) { wInput.value = ''; hInput.value = ''; return; }
+    if (sel.value === 'custom') { wInput.focus(); return; }
+    const parts = sel.value.split('x');
+    if (parts.length === 2) { wInput.value = parts[0]; hInput.value = parts[1]; }
+}
 
 document.getElementById('vnc_enabled').addEventListener('change', function() {
     document.getElementById('vnc-options').style.display = this.checked ? 'block' : 'none';
@@ -802,6 +828,8 @@ async function collectFormData() {
         spice_tls_port: fd.get('spice_tls_port'),
         spice_listen: fd.get('spice_listen'),
         video_model: fd.get('video_model'),
+        monitor_width: fd.get('monitor_width') || '',
+        monitor_height: fd.get('monitor_height') || '',
         net_type: fd.get('net_type'),
         net_source: fd.get('net_source'),
         net_model: fd.get('net_model'),

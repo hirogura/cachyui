@@ -3,7 +3,12 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.4.5.0**
+現在のバージョン: **v.4.6.0**
+
+## v.4.6.0 の主な変更点
+
+- VM Manager (v.2.6.0) の PCI パススルー欄に「SR-IOV（Intel iGPU）」カードを追加しました。SR-IOV 対応ドライバ（i915-sriov-dkms）の導入、systemd 登録による VF 数の永続化、作成した VF の VM への割当て・解除を行えます。
+- VM Manager のグラフィックス設定に「モニタ解像度」項目を追加しました。virtio 系ビデオの起動時初期解像度をプリセットまたは任意の幅×高さで指定できます。
 
 ## v.4.5.0 の主な変更点
 

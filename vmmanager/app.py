@@ -256,27 +256,81 @@ def _native_context_memory_backing_lines():
     ]
 
 
-def _native_context_override_lines(memory_mb):
-    """virtio GPU デバイスへ hostmem / drm_native_context を付与する
-    qemu:override 行を返す。
+def _monitor_resolution(config):
+    """モニタ解像度 (幅, 高さ) を返す。指定なし/不正なら None。
+
+    config の monitor_width/monitor_height、または "幅x高さ" 形式の
+    monitor_resolution 文字列を受け付ける。"""
+    w = h = 0
+    try:
+        w = int(config.get("monitor_width") or 0)
+        h = int(config.get("monitor_height") or 0)
+    except (ValueError, TypeError):
+        w = h = 0
+    if not w or not h:
+        mr = str(config.get("monitor_resolution") or "").strip().lower()
+        if "x" in mr:
+            try:
+                w_s, h_s = mr.split("x", 1)
+                w, h = int(w_s), int(h_s)
+            except (ValueError, TypeError):
+                w = h = 0
+    if w < 16 or h < 16 or w > 16384 or h > 16384:
+        return None
+    return (w, h)
+
+
+def _monitor_resolution_from_xml(root):
+    """定義XMLの qemu:override からモニタ解像度 (幅, 高さ) を返す。無ければ None。"""
+    w = h = None
+    for prop in root.iter(f"{{{_QEMU_NS}}}property"):
+        try:
+            if prop.get("name") == "xres":
+                w = int(prop.get("value") or 0)
+            elif prop.get("name") == "yres":
+                h = int(prop.get("value") or 0)
+        except (ValueError, TypeError):
+            continue
+    if w and h:
+        return (w, h)
+    return None
+
+
+def _qemu_video_override_lines(video_model, memory_mb, monitor_res=None):
+    """virtio GPU デバイスへ QEMU プロパティを付与する qemu:override 行を返す。
+
+    Native Context (hostmem / drm_native_context) とモニタ解像度
+    (xres / yres) の両立に対応する。どちらも無ければ空リストを返す。
 
     alias は libvirt が永続化するユーザー別名 "ua-..." 形式でなければ
     定義時に再生成されて override が一致しなくなるため ua-video0 を使う。"""
-    hostmem = _native_context_hostmem(memory_mb)
+    props = []
+    if _is_virtio_native_context(video_model):
+        hostmem = _native_context_hostmem(memory_mb)
+        props.append(f"        <qemu:property name='hostmem' type='unsigned' value='{hostmem}'/>")
+        props.append("        <qemu:property name='drm_native_context' type='bool' value='true'/>")
+    if monitor_res:
+        props.append(f"        <qemu:property name='xres' type='unsigned' value='{monitor_res[0]}'/>")
+        props.append(f"        <qemu:property name='yres' type='unsigned' value='{monitor_res[1]}'/>")
+    if not props:
+        return []
     return [
         "  <qemu:override>",
         "    <qemu:device alias='ua-video0'>",
         "      <qemu:frontend>",
-        f"        <qemu:property name='hostmem' type='unsigned' value='{hostmem}'/>",
-        "        <qemu:property name='drm_native_context' type='bool' value='true'/>",
+        *props,
         "      </qemu:frontend>",
         "    </qemu:device>",
         "  </qemu:override>",
     ]
 
 
-def _video_lines(video_model):
-    """<video> ブロックの行を返す (作成・編集 XML 共通)。"""
+def _video_lines(video_model, monitor_res=None):
+    """<video> ブロックの行を返す (作成・編集 XML 共通)。
+
+    qemu:override が必要な場合 (Native Context / モニタ解像度指定時) は
+    alias ua-video0 を付与する。"""
+    needs_alias = _is_virtio_native_context(video_model) or bool(monitor_res)
     lines = ["    <video>"]
     if _is_virtio_native_context(video_model):
         lines.append("      <model type='virtio' heads='1' primary='yes' blob='on'>")
@@ -287,8 +341,12 @@ def _video_lines(video_model):
         lines.append("      <model type='qxl' ram='65536' vram='65536' vgamem='16384' heads='1'/>")
     elif video_model and video_model != "none":
         lines.append(f"      <model type='{video_model}' heads='1'/>")
+        if needs_alias:
+            lines.append("      <alias name='ua-video0'/>")
     elif not video_model:
         lines.append("      <model type='virtio' heads='1'/>")
+        if needs_alias:
+            lines.append("      <alias name='ua-video0'/>")
     lines.append("    </video>")
     return lines
 
@@ -756,6 +814,7 @@ def vm_detail(name):
     os_el = root.find(".//os/type")
     loader_el = root.find(".//os/loader")
     tpm_el = root.find(".//tpm")
+    monitor_res = _monitor_resolution_from_xml(root)
 
     os_info = {
         "domain_type": root.get("type", ""),
@@ -768,6 +827,7 @@ def vm_detail(name):
         "secure_boot": False,
         "tpm_enabled": tpm_el is not None,
         "video_model": _video_model_from_xml(root),
+        "monitor_resolution": f"{monitor_res[0]}x{monitor_res[1]}" if monitor_res else "",
         "vnc_enabled": False,
         "vnc_port": "-1",
         "vnc_listen": "0.0.0.0",
@@ -1169,7 +1229,8 @@ def _build_edit_xml(config):
     if not video_model:
         video_model = "qxl" if spice_enabled else "virtio"
     native_context = _is_virtio_native_context(video_model)
-    qemu_ns_attr = f" xmlns:qemu='{_QEMU_NS}'" if native_context else ""
+    monitor_res = _monitor_resolution(config) if video_model in ("virtio", VIDEO_MODEL_VIRTIO_NATIVE_CONTEXT) else None
+    qemu_ns_attr = f" xmlns:qemu='{_QEMU_NS}'" if (native_context or monitor_res) else ""
     tpm_enabled = config.get("tpm_enabled", False)
 
     net_type = config.get("net_type", "network")
@@ -1425,7 +1486,7 @@ def _build_edit_xml(config):
         lines.append("      </source>")
         lines.append("    </hostdev>")
 
-    lines.extend(_video_lines(video_model))
+    lines.extend(_video_lines(video_model, monitor_res))
 
     if tpm_enabled:
         lines.append("    <tpm model='tpm-crb'>")
@@ -1466,8 +1527,7 @@ def _build_edit_xml(config):
     lines.append("    <memballoon model='virtio'/>")
     lines.append("  </devices>")
     lines.extend(_seclabel_lines())
-    if native_context:
-        lines.extend(_native_context_override_lines(memory_mb))
+    lines.extend(_qemu_video_override_lines(video_model, memory_mb, monitor_res))
     lines.append("</domain>")
 
     return "\n".join(lines)
@@ -2309,7 +2369,8 @@ def _build_vm_xml(config):
     if not video_model:
         video_model = "qxl" if spice_enabled else "virtio"
     native_context = _is_virtio_native_context(video_model)
-    qemu_ns_attr = f" xmlns:qemu='{_QEMU_NS}'" if native_context else ""
+    monitor_res = _monitor_resolution(config) if video_model in ("virtio", VIDEO_MODEL_VIRTIO_NATIVE_CONTEXT) else None
+    qemu_ns_attr = f" xmlns:qemu='{_QEMU_NS}'" if (native_context or monitor_res) else ""
     tpm_enabled = config.get("tpm_enabled", False)
     sound_enabled = config.get("sound_enabled", False)
     channel_spice = config.get("channel_spice", False)
@@ -2575,7 +2636,7 @@ def _build_vm_xml(config):
         lines.append("      </source>")
         lines.append("    </hostdev>")
 
-    lines.extend(_video_lines(video_model))
+    lines.extend(_video_lines(video_model, monitor_res))
 
     if tpm_enabled:
         lines.append("    <tpm model='tpm-crb'>")
@@ -2606,8 +2667,7 @@ def _build_vm_xml(config):
     lines.append("    <memballoon model='virtio'/>")
     lines.append("  </devices>")
     lines.extend(_seclabel_lines())
-    if native_context:
-        lines.extend(_native_context_override_lines(memory_mb))
+    lines.extend(_qemu_video_override_lines(video_model, memory_mb, monitor_res))
     lines.append("</domain>")
 
     return "\n".join(lines), None

@@ -1,6 +1,6 @@
 # VM Manager
 
-libvirt / QEMU 上の仮想マシンを Web ブラウザから管理するための Web UI です（現在のバージョン: **v.2.5.0**）。
+libvirt / QEMU 上の仮想マシンを Web ブラウザから管理するための Web UI です（現在のバージョン: **v.2.6.0**）。
 
 ## 概要
 
@@ -31,7 +31,7 @@ libvirt / QEMU 上の仮想マシンを Web ブラウザから管理するため
 - 設定可能な項目:
   - ドメイン種別 (kvm/qemu)、アーキテクチャ (x86_64 / aarch64)、マシンタイプ（Q35 / i440fx 等を capabilities から取得）
   - vCPU / メモリ、ブート順序、複数のディスク（file / block / volume / network）、ISO CD-ROM
-  - UEFI / **Secure Boot**、TPM (swtpm)、VNC / SPICE（TLS や各種オプション、**VNC キーマップ** en-us / ja）、ビデオ (virtio / **VirtIO Native Context** / qxl / cirrus)、サウンド (ich9)
+  - UEFI / **Secure Boot**、TPM (swtpm)、VNC / SPICE（TLS や各種オプション、**VNC キーマップ** en-us / ja）、ビデオ (virtio / **VirtIO Native Context** / qxl / cirrus)、モニタ解像度（virtio 系ビデオの起動時初期解像度をプリセット/任意指定）、サウンド (ich9)
   - ビデオモデル「VirtIO Native Context」選択時は、QEMU の DRM native context（`virtio-vga-gl` + `blob` / `hostmem` + `drm_native_context=on`）が有効化されます。GL 表示バックエンドは `<graphics type='egl-headless'/>` を使用し（CachyOS の spice は `gstreamer=no` ビルドのため SPICE GL では起動できない）、VNC / SPICE(2D) は併用できます。ホスト側 QEMU / virglrenderer の対応と、ゲスト Linux カーネル 6.14 以降 / 対応 Mesa が前提です
   - ネットワーク（network / bridge / direct + モデル + MAC）、USB デバイス / PCI ホストデバイスのパススルー、USB リダイレクタ
 - **Hyper-V 拡張**（relaxed / vapic / spinlocks / vpindex / synic / stimer / tlbflush / ipi 等）と **クロック調整** (`localtime`、RTC/PIT/HPET/TSC)、**CPU ピンニング** (cpuset) に対応
