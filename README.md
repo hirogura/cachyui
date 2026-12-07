@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.4.4.4**
+現在のバージョン: **v.4.5.0**
+
+## v.4.5.0 の主な変更点
+
+- VM Manager (v.2.5.0) のグラフィック（ビデオモデル）プルダウンに「VirtIO Native Context」を追加しました。選択時は QEMU の DRM native context（`virtio-vga-gl` + `blob` / `hostmem` + `drm_native_context=on`）が有効化され、メモリ共有（memfd）と `egl-headless` 表示が自動で付与されます。VNC / SPICE(2D) は併用でき、ゲスト Linux カーネル 6.14 以降 / 対応 Mesa と、ホスト側 QEMU / virglrenderer の対応が前提です。
 
 ## v.4.4.4 の主な変更点
 

@@ -153,6 +153,7 @@
             <select name="video_model">
                 <option value="">自動</option>
                 <option value="virtio" {% if vm_config.video_model == 'virtio' %}selected{% endif %}>VirtIO GPU</option>
+                <option value="virtio-native-context" {% if vm_config.video_model == 'virtio-native-context' %}selected{% endif %}>VirtIO Native Context</option>
                 <option value="qxl" {% if vm_config.video_model == 'qxl' %}selected{% endif %}>QXL</option>
                 <option value="cirrus" {% if vm_config.video_model == 'cirrus' %}selected{% endif %}>cirrus</option>
                 <option value="none" {% if vm_config.video_model == 'none' %}selected{% endif %}>デバイスなし</option>

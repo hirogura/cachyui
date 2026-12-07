@@ -184,6 +184,115 @@ def _disk_driver_line(driver_type, target_bus, hyperv_enabled):
     return f"      <driver name='qemu' type='{driver_type}'/>"
 
 
+# ============================================================
+# VirtIO Native Context (DRM native context) (v2.5.0)
+# libvirt の video model には該当する型が無いため、UI 専用の値
+# "virtio-native-context" を選択可能にし、生成時に通常の virtio GPU へ
+# 変換する。実体は QEMU の virtio-vga-gl に対する以下プロパティの組合せ:
+#   - model blob='on' + <acceleration accel3d='yes'/> (= virtio-vga-gl)
+#   - qemu:override で hostmem / drm_native_context=true を付与
+#     (hostmem と drm_native_context には libvirt XML 属性が無い)
+#   - blob には memfd 共有メモリ (<memoryBacking>) が必須
+#   - GL 表示バックエンドは <graphics type='egl-headless'/>。
+#     SPICE の <gl> は使わない: Arch/CachyOS の spice は gstreamer=no
+#     ビルドで gl=on だと QEMU が "invalid video codec" で即終了するため。
+#     VNC/SPICE(2D) は egl-headless と併用できる (console は共用)。
+# ゲスト側は Linux カーネル 6.14+ / 対応 Mesa が必要、ホスト側は
+# QEMU/virglrenderer が drm_native_context に対応している必要がある。
+# ============================================================
+VIDEO_MODEL_VIRTIO_NATIVE_CONTEXT = "virtio-native-context"
+_QEMU_NS = "http://libvirt.org/schemas/domain/qemu/1.0"
+
+
+def _is_virtio_native_context(video_model):
+    return (video_model or "").strip() == VIDEO_MODEL_VIRTIO_NATIVE_CONTEXT
+
+
+def _native_context_hostmem(memory_mb):
+    """Native Context 用 hostmem (バイト)。
+
+    VM メモリの 1/4 を目安に 256MiB〜2GiB の範囲とし、VM メモリ以下に収める
+    (hostmem はゲスト RAM の共有メモリから確保されるため)。
+    hostmem は PCI BAR になるため必ず 2 の累乗でなければならない
+    (2 の累乗でないと QEMU が pci_register_bar の assertion で終了する)。
+    目標値を超えない最大の 2 の累乗 (MiB) に切り下げる。"""
+    try:
+        mb = int(memory_mb)
+    except (ValueError, TypeError):
+        mb = 4096
+    hostmem_mb = min(2048, max(256, mb // 4))
+    if mb > 0:
+        hostmem_mb = min(hostmem_mb, mb)
+    # 2 の累乗 (MiB) に切り下げる: 256 / 512 / 1024 / 2048
+    pow2_mb = 256
+    while pow2_mb * 2 <= hostmem_mb:
+        pow2_mb *= 2
+    return pow2_mb * 1024 * 1024
+
+
+def _video_model_from_xml(root):
+    """libvirt XML から表示用 video_model を返す。
+
+    virtio GPU で qemu:override の drm_native_context=true が有効なら
+    "virtio-native-context"、それ以外は model type をそのまま返す。"""
+    video_el = root.find(".//video/model")
+    model_type = video_el.get("type", "") if video_el is not None else ""
+    if model_type == "virtio":
+        for prop in root.iter(f"{{{_QEMU_NS}}}property"):
+            if prop.get("name") == "drm_native_context" and (
+                (prop.get("value") or "").strip().lower() in ("true", "on", "yes", "1")
+            ):
+                return VIDEO_MODEL_VIRTIO_NATIVE_CONTEXT
+    return model_type
+
+
+def _native_context_memory_backing_lines():
+    """blob 利用に必須の memfd 共有メモリ定義行を返す。"""
+    return [
+        "  <memoryBacking>",
+        "    <source type='memfd'/>",
+        "    <access mode='shared'/>",
+        "  </memoryBacking>",
+    ]
+
+
+def _native_context_override_lines(memory_mb):
+    """virtio GPU デバイスへ hostmem / drm_native_context を付与する
+    qemu:override 行を返す。
+
+    alias は libvirt が永続化するユーザー別名 "ua-..." 形式でなければ
+    定義時に再生成されて override が一致しなくなるため ua-video0 を使う。"""
+    hostmem = _native_context_hostmem(memory_mb)
+    return [
+        "  <qemu:override>",
+        "    <qemu:device alias='ua-video0'>",
+        "      <qemu:frontend>",
+        f"        <qemu:property name='hostmem' type='unsigned' value='{hostmem}'/>",
+        "        <qemu:property name='drm_native_context' type='bool' value='true'/>",
+        "      </qemu:frontend>",
+        "    </qemu:device>",
+        "  </qemu:override>",
+    ]
+
+
+def _video_lines(video_model):
+    """<video> ブロックの行を返す (作成・編集 XML 共通)。"""
+    lines = ["    <video>"]
+    if _is_virtio_native_context(video_model):
+        lines.append("      <model type='virtio' heads='1' primary='yes' blob='on'>")
+        lines.append("        <acceleration accel3d='yes'/>")
+        lines.append("      </model>")
+        lines.append("      <alias name='ua-video0'/>")
+    elif video_model == "qxl":
+        lines.append("      <model type='qxl' ram='65536' vram='65536' vgamem='16384' heads='1'/>")
+    elif video_model and video_model != "none":
+        lines.append(f"      <model type='{video_model}' heads='1'/>")
+    elif not video_model:
+        lines.append("      <model type='virtio' heads='1'/>")
+    lines.append("    </video>")
+    return lines
+
+
 def _repair_secure_boot_xml(xml_str):
     """起動失敗した既存定義の Secure Boot 記述をホスト対応形に修復する。
 
@@ -646,7 +755,6 @@ def vm_detail(name):
 
     os_el = root.find(".//os/type")
     loader_el = root.find(".//os/loader")
-    video_el = root.find(".//video/model")
     tpm_el = root.find(".//tpm")
 
     os_info = {
@@ -659,7 +767,7 @@ def vm_detail(name):
         "uefi": loader_el is not None,
         "secure_boot": False,
         "tpm_enabled": tpm_el is not None,
-        "video_model": video_el.get("type", "") if video_el is not None else "",
+        "video_model": _video_model_from_xml(root),
         "vnc_enabled": False,
         "vnc_port": "-1",
         "vnc_listen": "0.0.0.0",
@@ -1060,6 +1168,8 @@ def _build_edit_xml(config):
     video_model = config.get("video_model", "")
     if not video_model:
         video_model = "qxl" if spice_enabled else "virtio"
+    native_context = _is_virtio_native_context(video_model)
+    qemu_ns_attr = f" xmlns:qemu='{_QEMU_NS}'" if native_context else ""
     tpm_enabled = config.get("tpm_enabled", False)
 
     net_type = config.get("net_type", "network")
@@ -1080,13 +1190,15 @@ def _build_edit_xml(config):
         boot_map[_dev] = _idx + 1
 
     lines = []
-    lines.append(f'<domain type="{domain_type}">')
+    lines.append(f'<domain type="{domain_type}"{qemu_ns_attr}>')
     lines.append(f"  <name>{name}</name>")
     uuid = config.get("uuid", "")
     if uuid:
         lines.append(f"  <uuid>{uuid}</uuid>")
     lines.append(f"  <memory unit='KiB'>{memory_kb}</memory>")
     lines.append(f"  <currentMemory unit='KiB'>{memory_kb}</currentMemory>")
+    if native_context:
+        lines.extend(_native_context_memory_backing_lines())
     lines.append(f"  <vcpu placement='static'>{vcpus}</vcpu>")
     cpu_pinning = config.get("cpu_pinning", False)
     cpu_pinning_set = (config.get("cpu_pinning_set") or "").strip()
@@ -1269,6 +1381,11 @@ def _build_edit_xml(config):
         lines.append("      <filetransfer enable='yes'/>")
         lines.append("    </graphics>")
 
+    if native_context:
+        # GL 表示バックエンド。SPICE GL は distro の spice ビルド依存で
+        # 起動できない場合があるため egl-headless を使い、VNC/SPICE(2D)は併用する。
+        lines.append("    <graphics type='egl-headless'/>")
+
     lines.append(f"    <interface type='{net_type}'>")
     if net_mac:
         lines.append(f"      <mac address='{net_mac}'/>")
@@ -1308,14 +1425,7 @@ def _build_edit_xml(config):
         lines.append("      </source>")
         lines.append("    </hostdev>")
 
-    lines.append("    <video>")
-    if video_model == "qxl":
-        lines.append("      <model type='qxl' ram='65536' vram='65536' vgamem='16384' heads='1'/>")
-    elif video_model and video_model != "none":
-        lines.append(f"      <model type='{video_model}' heads='1'/>")
-    elif not video_model:
-        lines.append("      <model type='virtio' heads='1'/>")
-    lines.append("    </video>")
+    lines.extend(_video_lines(video_model))
 
     if tpm_enabled:
         lines.append("    <tpm model='tpm-crb'>")
@@ -1356,6 +1466,8 @@ def _build_edit_xml(config):
     lines.append("    <memballoon model='virtio'/>")
     lines.append("  </devices>")
     lines.extend(_seclabel_lines())
+    if native_context:
+        lines.extend(_native_context_override_lines(memory_mb))
     lines.append("</domain>")
 
     return "\n".join(lines)
@@ -2196,6 +2308,8 @@ def _build_vm_xml(config):
     video_model = config.get("video_model", "")
     if not video_model:
         video_model = "qxl" if spice_enabled else "virtio"
+    native_context = _is_virtio_native_context(video_model)
+    qemu_ns_attr = f" xmlns:qemu='{_QEMU_NS}'" if native_context else ""
     tpm_enabled = config.get("tpm_enabled", False)
     sound_enabled = config.get("sound_enabled", False)
     channel_spice = config.get("channel_spice", False)
@@ -2208,10 +2322,12 @@ def _build_vm_xml(config):
     existing_usbs = config.get("existing_usbs", [])
 
     lines = []
-    lines.append(f'<domain type="{domain_type}">')
+    lines.append(f'<domain type="{domain_type}"{qemu_ns_attr}>')
     lines.append(f"  <name>{name}</name>")
     lines.append(f"  <memory unit='KiB'>{memory_kb}</memory>")
     lines.append(f"  <currentMemory unit='KiB'>{memory_kb}</currentMemory>")
+    if native_context:
+        lines.extend(_native_context_memory_backing_lines())
     lines.append(f"  <vcpu placement='static'>{vcpus}</vcpu>")
     cpu_pinning = config.get("cpu_pinning", False)
     cpu_pinning_set = (config.get("cpu_pinning_set") or "").strip()
@@ -2411,6 +2527,11 @@ def _build_vm_xml(config):
         lines.append("      <filetransfer enable='yes'/>")
         lines.append("    </graphics>")
 
+    if native_context:
+        # GL 表示バックエンド。SPICE GL は distro の spice ビルド依存で
+        # 起動できない場合があるため egl-headless を使い、VNC/SPICE(2D)は併用する。
+        lines.append("    <graphics type='egl-headless'/>")
+
     lines.append(f"    <interface type='{net_type}'>")
     if net_mac:
         lines.append(f"      <mac address='{net_mac}'/>")
@@ -2454,12 +2575,7 @@ def _build_vm_xml(config):
         lines.append("      </source>")
         lines.append("    </hostdev>")
 
-    lines.append("    <video>")
-    if video_model == "qxl":
-        lines.append("      <model type='qxl' ram='65536' vram='65536' vgamem='16384' heads='1'/>")
-    else:
-        lines.append("      <model type='virtio' heads='1'/>")
-    lines.append("    </video>")
+    lines.extend(_video_lines(video_model))
 
     if tpm_enabled:
         lines.append("    <tpm model='tpm-crb'>")
@@ -2490,6 +2606,8 @@ def _build_vm_xml(config):
     lines.append("    <memballoon model='virtio'/>")
     lines.append("  </devices>")
     lines.extend(_seclabel_lines())
+    if native_context:
+        lines.extend(_native_context_override_lines(memory_mb))
     lines.append("</domain>")
 
     return "\n".join(lines), None

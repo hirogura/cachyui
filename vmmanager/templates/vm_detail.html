@@ -225,12 +225,13 @@
         <div class="form-group" style="margin:0;min-width:120px">
             <select name="video_model" {% if is_active %}disabled{% endif %} style="padding:4px 8px;font-size:11px">
                 <option value="">自動</option>
-                {% for v in [('virtio','VirtIO'),('qxl','QXL'),('cirrus','cirrus')] %}
+                {% for v in [('virtio','VirtIO'),('virtio-native-context','VirtIO Native Context'),('qxl','QXL'),('cirrus','cirrus')] %}
                 <option value="{{ v[0] }}" {% if vm_config.video_model == v[0] %}selected{% endif %}>{{ v[1] }}</option>
                 {% endfor %}
             </select>
         </div>
     </div>
+    <p style="color:var(--text-muted);font-size:11px;margin-top:6px">「VirtIO Native Context」は Linux ゲスト（カーネル 6.14 以降 / 対応 Mesa）向けの高速化オプションです。選択時は egl-headless 表示＋共有メモリ＋hostmem/blob が有効化され、VNC/SPICE は併用できます。ホストの QEMU / virglrenderer が DRM native context に対応していない場合は起動に失敗するのでご注意ください。</p>
     <div id="vnc-options" style="{% if not vm_config.vnc_enabled %}display:none{% endif %};margin-top:8px">
         <div class="form-row" style="gap:8px">
             <div class="form-group">
