@@ -5533,5 +5533,767 @@ def api_single_gpu_set(name):
         return jsonify({"success": True, "enabled": False, "details": details})
 
 
+# ============================================================
+# SR-IOV (Intel iGPU) — PF から VF を作成し VM へパススルーする
+# 1. SR-IOV 対応ドライバ (strongtz/i915-sriov-dkms, DKMS) を導入
+#    += kernel cmdline (intel_iommu=on i915.enable_guc=3 i915.max_vfs=7
+#       module_blacklist=xe) + initramfs 再構築 -> ホスト再起動が必要
+# 2. systemd サービス (intel-i915-sriov.service) で起動時に VF 数を
+#    sriov_numvfs へ書く (ExecStop で 0 に戻す)。登録解除時は削除。
+# 3. VF は vfio-pci にバインドして対象 VM へ hostdev として割り当てる。
+#    PF 自体はホスト用に残す (絶対にパススルーしない)。
+# ゲスト側にも SR-IOV 対応ドライバの導入が必要 (Linux ゲスト)。
+# 作業内容は vm-gpu.md に記録する。
+# ============================================================
+SRIOV_UNIT_NAME = "intel-i915-sriov.service"
+SRIOV_UNIT_PATH = "/etc/systemd/system/intel-i915-sriov.service"
+SRIOV_REPO = "strongtz/i915-sriov-dkms"
+
+
+def _sriov_log(message):
+    """作業内容を vm-gpu.md に追記する (単一GPU作業記録と共用ファイル)。"""
+    import datetime
+
+    try:
+        ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        existed = os.path.isfile(SINGLE_GPU_LOG_FILE) and os.path.getsize(SINGLE_GPU_LOG_FILE) > 0
+        with open(SINGLE_GPU_LOG_FILE, "a", encoding="utf-8") as f:
+            if not existed:
+                f.write("# VM GPU パススルー作業記録\nホストGPUのパスの作業の記録。\n")
+            f.write(f"\n## {ts} [SR-IOV]\n{message}\n")
+    except Exception:
+        pass
+
+
+def _sriov_run(cmd, timeout=120, input_text=None):
+    """root権限が必要なコマンドを実行する (非root時は sudo -n を前置)。"""
+    import subprocess
+
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        cmd = ["sudo", "-n"] + list(cmd)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=input_text)
+
+
+def _sriov_read(path, default=""):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def _sriov_write_file(path, content):
+    """ファイルへ書き込む。権限不足時は sudo tee 経由で試みる。戻り値: (ok, msg)"""
+    try:
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return True, f"書き込み: {path}"
+    except OSError as e:
+        try:
+            r = _sriov_run(["tee", path], timeout=30, input_text=content)
+            if r.returncode == 0:
+                return True, f"書き込み (sudo): {path}"
+            return False, f"書き込み失敗: {path} ({e} / {((r.stderr or '').strip())[-200:]})"
+        except Exception as e2:
+            return False, f"書き込み失敗: {path} ({e} / {e2})"
+
+
+def _sriov_find_pf():
+    """SR-IOV キャパビティを持つ Intel VGA の物理関数 (PF) を返す。無ければ None。"""
+    for dev_path in sorted(_glob.glob("/sys/bus/pci/devices/*")):
+        total = _sriov_read(os.path.join(dev_path, "sriov_totalvfs"))
+        if not total or not total.isdigit() or int(total) <= 0:
+            continue
+        vendor = _sriov_read(os.path.join(dev_path, "vendor")).lower()
+        if vendor not in ("0x8086", "8086"):
+            continue
+        class_code = _sriov_read(os.path.join(dev_path, "class")).lower()
+        if class_code and not class_code.startswith("0x03"):
+            continue
+        addr = os.path.basename(dev_path)
+        driver = ""
+        try:
+            driver = os.path.basename(os.readlink(os.path.join(dev_path, "driver")))
+        except OSError:
+            pass
+        numvfs_raw = _sriov_read(os.path.join(dev_path, "sriov_numvfs"))
+        return {
+            "pci_address": addr,
+            "short": addr[5:] if addr.startswith("0000:") else addr,
+            "vendor_id": _sriov_read(os.path.join(dev_path, "vendor")).lower().replace("0x", ""),
+            "product_id": _sriov_read(os.path.join(dev_path, "device")).lower().replace("0x", ""),
+            "driver": driver,
+            "total_vfs": int(total),
+            "num_vfs": int(numvfs_raw) if numvfs_raw.isdigit() else 0,
+            "sysfs_numvfs": os.path.join(dev_path, "sriov_numvfs"),
+            "iommu_group": _single_gpu_gpu_iommu_group(addr),
+        }
+    return None
+
+
+def _sriov_driver_state():
+    """SR-IOV 対応 DKMS ドライバの導入状態を返す。
+
+    dkms 導入済みかつモジュールファイルが DKMS 配置 (updates/dkms) なら ready。
+    実際に効くのはホスト再起動後 (読み込み中モジュールが差し替わるため)。"""
+    import subprocess
+
+    info = {
+        "dkms_installed": False,
+        "dkms_status": "",
+        "module_file": "",
+        "module_is_dkms": False,
+        "ready": False,
+    }
+    try:
+        r = subprocess.run(["dkms", "status"], capture_output=True, text=True, timeout=30)
+        info["dkms_status"] = (r.stdout or "").strip()
+        info["dkms_installed"] = "i915-sriov" in info["dkms_status"]
+    except Exception:
+        pass
+    try:
+        r = subprocess.run(["modinfo", "-n", "i915"], capture_output=True, text=True, timeout=15)
+        info["module_file"] = (r.stdout or "").strip()
+        info["module_is_dkms"] = "dkms" in info["module_file"]
+    except Exception:
+        pass
+    info["ready"] = bool(info["dkms_installed"] and info["module_is_dkms"])
+    return info
+
+
+def _sriov_unit_state():
+    """intel-i915-sriov.service の登録状態を返す。"""
+    import subprocess
+
+    state = {"installed": os.path.isfile(SRIOV_UNIT_PATH), "enabled": False, "active": False, "configured_numvfs": None}
+    if not state["installed"]:
+        return state
+    try:
+        content = _sriov_read(SRIOV_UNIT_PATH)
+        m = _re.search(r"echo\s+(\d+)\s*>\s*/sys/bus/pci/devices/[^/\s]+/sriov_numvfs", content)
+        if m:
+            state["configured_numvfs"] = int(m.group(1))
+    except Exception:
+        pass
+    for key, cmd in (("enabled", ["systemctl", "is-enabled", SRIOV_UNIT_NAME]),
+                     ("active", ["systemctl", "is-active", SRIOV_UNIT_NAME])):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+            state[key] = (r.stdout or "").strip() == "active" if key == "active" else r.returncode == 0
+        except Exception:
+            pass
+    return state
+
+
+def _sriov_list_vfs(pf_addr):
+    """PF 配下の VF (physfn が PF のデバイス) の一覧を返す。"""
+    vfs = []
+    for dev_path in sorted(_glob.glob("/sys/bus/pci/devices/*")):
+        physfn_link = os.path.join(dev_path, "physfn")
+        if not os.path.islink(physfn_link):
+            continue
+        try:
+            if os.path.basename(os.readlink(physfn_link)) != pf_addr:
+                continue
+        except OSError:
+            continue
+        addr = os.path.basename(dev_path)
+        driver = ""
+        try:
+            driver = os.path.basename(os.readlink(os.path.join(dev_path, "driver")))
+        except OSError:
+            pass
+        vfs.append({
+            "pci_address": addr,
+            "short": addr[5:] if addr.startswith("0000:") else addr,
+            "driver": driver,
+            "vendor_id": _sriov_read(os.path.join(dev_path, "vendor")).lower().replace("0x", ""),
+            "product_id": _sriov_read(os.path.join(dev_path, "device")).lower().replace("0x", ""),
+            "assigned_vm": None,
+        })
+    return vfs
+
+
+def _sriov_parse_pci(pci_address):
+    """'0000:00:02.1' 形式を (domain, bus, slot, function) の int 群へ変換する。"""
+    m = _re.match(r"^([0-9a-fA-F]{4}):([0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.([0-9a-fA-F])$", (pci_address or "").strip())
+    if not m:
+        return None
+    return tuple(int(x, 16) for x in m.groups())
+
+
+def _sriov_assigned_map():
+    """VFのPCIアドレス -> (VM名, 稼働中か) の対応を全ドメインから集める。"""
+    assigned = {}
+    try:
+        conn = get_conn()
+    except Exception:
+        return assigned
+    try:
+        for dom in conn.listAllDomains(0):
+            try:
+                name = dom.name()
+                is_active = bool(dom.isActive())
+                xml_str = dom.XMLDesc(0)
+            except Exception:
+                continue
+            try:
+                root = ET.fromstring(xml_str)
+            except Exception:
+                continue
+            for hd in root.findall(".//hostdev[@type='pci']"):
+                src = hd.find("./source/address")
+                if src is None:
+                    continue
+                try:
+                    addr = "%04x:%02x:%02x.%x" % (
+                        int(src.get("domain", "0x0000"), 16),
+                        int(src.get("bus", "0x0"), 16),
+                        int(src.get("slot", "0x0"), 16),
+                        int(src.get("function", "0x0"), 16),
+                    )
+                except (ValueError, TypeError):
+                    continue
+                assigned[addr] = (name, is_active)
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    return assigned
+
+
+def _sriov_status():
+    pf = _sriov_find_pf()
+    if pf is None:
+        return {
+            "supported": False,
+            "message": "SR-IOV 対応の Intel iGPU (PF) が見つかりません。Iris Xe 世代以降の Intel 内蔵GPUで利用できます。",
+            "pf": None,
+            "driver": _sriov_driver_state(),
+            "systemd": {"installed": False, "enabled": False, "active": False, "configured_numvfs": None},
+            "vfs": [],
+        }
+    assigned = _sriov_assigned_map()
+    vfs = _sriov_list_vfs(pf["pci_address"])
+    for vf in vfs:
+        if vf["pci_address"] in assigned:
+            vf["assigned_vm"], vf["assigned_active"] = assigned[vf["pci_address"]]
+    # 現在の num_vfs を再取得 (VF作成後に変化している場合がある)
+    numvfs_raw = _sriov_read(pf["sysfs_numvfs"])
+    if numvfs_raw.isdigit():
+        pf["num_vfs"] = int(numvfs_raw)
+    return {
+        "supported": True,
+        "message": "",
+        "pf": pf,
+        "driver": _sriov_driver_state(),
+        "systemd": _sriov_unit_state(),
+        "vfs": vfs,
+        "host": _single_gpu_check_host(),
+    }
+
+
+def _sriov_set_numvfs(count):
+    """sriov_numvfs へ書き込み VF 数を変更する。戻り値: (ok, message)。"""
+    pf = _sriov_find_pf()
+    if pf is None:
+        return False, "SR-IOV 対応の Intel iGPU (PF) が見つかりません"
+    try:
+        count = int(count)
+    except (ValueError, TypeError):
+        return False, "VF 数が不正です"
+    if count < 0 or count > pf["total_vfs"]:
+        return False, f"VF 数は 0〜{pf['total_vfs']} の範囲で指定してください"
+    if count < pf["num_vfs"]:
+        # 消える VF が VM に割り当てられていたら中断する
+        assigned = _sriov_assigned_map()
+        doomed = []
+        for vf in _sriov_list_vfs(pf["pci_address"]):
+            parsed = _sriov_parse_pci(vf["pci_address"])
+            if parsed and parsed[3] > count and vf["pci_address"] in assigned:
+                doomed.append(f"{vf['pci_address']} (VM: {assigned[vf['pci_address']][0]})")
+        if doomed:
+            return False, "VF を減らすと割り当て中の VF が消えてしまいます。先に割り当てを解除してください: " + ", ".join(doomed)
+    try:
+        r = _sriov_run(["sh", "-c", f"echo {count} > {pf['sysfs_numvfs']}"], timeout=60)
+    except Exception as e:
+        return False, f"sriov_numvfs への書き込みに失敗しました: {e}"
+    if r.returncode != 0:
+        err = ((r.stderr or "").strip())[-300:]
+        return False, (
+            f"sriov_numvfs への書き込みに失敗しました (rc={r.returncode}: {err})。"
+            "SR-IOV 対応ドライバ (i915-sriov-dkms) の導入とホスト再起動が必要です。"
+        )
+    actual = _sriov_read(pf["sysfs_numvfs"])
+    if not actual.isdigit() or int(actual) != count:
+        return False, f"VF 数の反映を確認できません (書き込み値={count}, 現在値={actual or '不明'})。ドライバの導入と再起動が必要です。"
+    return True, f"VF 数を {count} に設定しました"
+
+
+def _sriov_unit_content(pf_addr, count):
+    path = f"/sys/bus/pci/devices/{pf_addr}/sriov_numvfs"
+    return (
+        "[Unit]\n"
+        "Description=Intel iGPU SR-IOV VF setup (VM Manager)\n"
+        "After=systemd-modules-load.service\n"
+        f"ConditionPathExists={path}\n"
+        "\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        "RemainAfterExit=yes\n"
+        f"ExecStart=/bin/sh -c 'for i in $(seq 1 25); do [ -e {path} ] && break; sleep 0.2; done; echo {count} > {path}'\n"
+        f"ExecStop=/bin/sh -c 'echo 0 > {path}'\n"
+        "\n"
+        "[Install]\n"
+        "WantedBy=multi-user.target\n"
+    )
+
+
+def _sriov_systemd_install(count):
+    """systemd サービスを登録 (有効化 + 起動) する。戻り値: (ok, details)。"""
+    import subprocess
+
+    details = []
+    pf = _sriov_find_pf()
+    if pf is None:
+        return False, ["SR-IOV 対応の Intel iGPU (PF) が見つかりません"]
+    try:
+        count = int(count)
+    except (ValueError, TypeError):
+        return False, ["VF 数が不正です"]
+    if count < 0 or count > pf["total_vfs"]:
+        return False, [f"VF 数は 0〜{pf['total_vfs']} の範囲で指定してください"]
+    unit = _sriov_unit_state()
+    if unit["active"]:
+        # 稼働中VMが VF 使用中なら ExecStop (VF全消去) を伴う restart を止める
+        assigned = _sriov_assigned_map()
+        running = [f"{a} (VM: {n})" for a, (n, act) in assigned.items() if act]
+        if running:
+            return False, [
+                "稼働中のVMが SR-IOV VF を使用しているため、登録内容を変更できません。"
+                "VMを停止してから行ってください: " + ", ".join(running)
+            ]
+    ok, msg = _sriov_write_file(SRIOV_UNIT_PATH, _sriov_unit_content(pf["pci_address"], count))
+    details.append(msg)
+    if not ok:
+        return False, details
+    try:
+        for cmd in (["systemctl", "daemon-reload"], ["systemctl", "enable", SRIOV_UNIT_NAME]):
+            r = _sriov_run(cmd, timeout=60)
+            if r.returncode != 0:
+                details.append(f"{' '.join(cmd)} 失敗 (rc={r.returncode}): {((r.stderr or '').strip())[-200:]}")
+                return False, details
+        details.append(f"systemd 登録・有効化: {SRIOV_UNIT_NAME} (VF={count})")
+        r = _sriov_run(["systemctl", "restart", SRIOV_UNIT_NAME], timeout=90)
+        if r.returncode == 0:
+            details.append("サービスを開始しました (VFを作成済みで、再起動後も自動作成されます)")
+        else:
+            details.append(
+                f"サービスの開始に失敗しました (rc={r.returncode}: {((r.stderr or '').strip())[-300:]})。"
+                "SR-IOV 対応ドライバの導入とホスト再起動が先に必要です (登録自体は済んでいます)"
+            )
+    except Exception as e:
+        details.append(f"systemctl 実行失敗: {e}")
+        return False, details
+    return True, details
+
+
+def _sriov_systemd_remove():
+    """systemd サービスの登録を解除し VF を無効化する。戻り値: (ok, details)。"""
+    details = []
+    assigned = _sriov_assigned_map()
+    if assigned:
+        lst = ", ".join(f"{a} (VM: {n})" for a, (n, _act) in sorted(assigned.items()))
+        return False, [f"VF が VM に割り当てられているため解除できません。先に割り当てを解除してください: {lst}"]
+    try:
+        r = _sriov_run(["systemctl", "disable", "--now", SRIOV_UNIT_NAME], timeout=90)
+        if r.returncode == 0:
+            details.append("サービスを停止・無効化しました (VFは0に戻りました)")
+        else:
+            details.append(f"サービスの停止に失敗しました (rc={r.returncode}): {((r.stderr or '').strip())[-200:]}")
+    except Exception as e:
+        details.append(f"systemctl 実行失敗: {e}")
+    try:
+        if os.path.isfile(SRIOV_UNIT_PATH):
+            r = _sriov_run(["rm", "-f", SRIOV_UNIT_PATH], timeout=30)
+            if r.returncode == 0:
+                details.append(f"ユニットファイルを削除しました: {SRIOV_UNIT_PATH}")
+            else:
+                details.append(f"ユニットファイル削除失敗 (rc={r.returncode})")
+        _sriov_run(["systemctl", "daemon-reload"], timeout=60)
+        details.append("daemon-reload 完了")
+    except Exception as e:
+        details.append(f"ユニット削除失敗: {e}")
+        return False, details
+    return True, details
+
+
+def _sriov_bind_vfio(addr):
+    """VF を vfio-pci にバインドする。戻り値: (ok, message)。"""
+    script = (
+        "modprobe vfio-pci 2>/dev/null || true; "
+        f"echo vfio-pci > /sys/bus/pci/devices/{addr}/driver_override; "
+        f"[ -e /sys/bus/pci/devices/{addr}/driver ] && echo {addr} > /sys/bus/pci/devices/{addr}/driver/unbind; "
+        f"echo {addr} > /sys/bus/pci/drivers/vfio-pci/bind"
+    )
+    try:
+        r = _sriov_run(["sh", "-c", script], timeout=60)
+    except Exception as e:
+        return False, f"vfio-pci バインドに失敗しました: {e}"
+    drv = ""
+    try:
+        drv = os.path.basename(os.readlink(f"/sys/bus/pci/devices/{addr}/driver"))
+    except OSError:
+        pass
+    if drv != "vfio-pci":
+        err = ((r.stderr or "").strip())[-300:]
+        return False, f"vfio-pci へのバインドを確認できません (現在のドライバ: {drv or 'なし'} / {err})"
+    return True, "vfio-pci にバインドしました"
+
+
+def _sriov_unbind_vfio(addr):
+    """VF の vfio-pci バインドを解除し i915 に戻す (best effort)。"""
+    script = (
+        f"[ -e /sys/bus/pci/drivers/vfio-pci/unbind ] && echo {addr} > /sys/bus/pci/drivers/vfio-pci/unbind; "
+        f"printf '' > /sys/bus/pci/devices/{addr}/driver_override; "
+        f"[ -e /sys/bus/pci/drivers/i915/bind ] && echo {addr} > /sys/bus/pci/drivers/i915/bind; true"
+    )
+    try:
+        _sriov_run(["sh", "-c", script], timeout=60)
+    except Exception:
+        pass
+
+
+def _sriov_hostdev_xml(parsed):
+    domain, bus, slot, func = parsed
+    return (
+        "<hostdev mode='subsystem' type='pci' managed='yes'>"
+        f"<source><address domain='0x{domain:04x}' bus='0x{bus:02x}' slot='0x{slot:02x}' function='0x{func:x}'/></source>"
+        "</hostdev>"
+    )
+
+
+def _sriov_attach_vm(vm_name, addr):
+    """VF を VM の定義へ hostdev として追加する。戻り値: (ok, message)。"""
+    parsed = _sriov_parse_pci(addr)
+    if parsed is None:
+        return False, "PCI アドレスの形式が不正です"
+    hostdev_xml = _sriov_hostdev_xml(parsed)
+    conn = get_conn()
+    try:
+        try:
+            dom = conn.lookupByName(vm_name)
+        except libvirt.libvirtError:
+            return False, f"VM '{vm_name}' が見つかりません"
+        try:
+            if dom.isActive():
+                dom.attachDevice(hostdev_xml)
+            else:
+                root = ET.fromstring(dom.XMLDesc(0))
+                devices_el = root.find(".//devices")
+                if devices_el is None:
+                    return False, "VM 定義に devices が見つかりません"
+                devices_el.append(ET.fromstring(hostdev_xml))
+                _define_xml(conn, ET.tostring(root, encoding="unicode"))
+        except libvirt.libvirtError as e:
+            return False, f"VM定義への追加に失敗しました: {e}"
+        return True, f"VF {addr} を VM '{vm_name}' に割り当てました"
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _sriov_detach_vm(vm_name, addr):
+    """VF の hostdev を VM の定義から外す。戻り値: (ok, message)。"""
+    parsed = _sriov_parse_pci(addr)
+    if parsed is None:
+        return False, "PCI アドレスの形式が不正です"
+    hostdev_xml = _sriov_hostdev_xml(parsed)
+    conn = get_conn()
+    try:
+        try:
+            dom = conn.lookupByName(vm_name)
+        except libvirt.libvirtError:
+            return False, f"VM '{vm_name}' が見つかりません"
+        try:
+            if dom.isActive():
+                dom.detachDevice(hostdev_xml)
+            else:
+                root = ET.fromstring(dom.XMLDesc(0))
+                removed = False
+                for hd in list(root.findall(".//hostdev[@type='pci']")):
+                    src = hd.find("./source/address")
+                    if src is None:
+                        continue
+                    try:
+                        cur = (
+                            int(src.get("domain", "0x0"), 16), int(src.get("bus", "0x0"), 16),
+                            int(src.get("slot", "0x0"), 16), int(src.get("function", "0x0"), 16),
+                        )
+                    except (ValueError, TypeError):
+                        continue
+                    if cur == parsed:
+                        for parent in root.iter():
+                            if hd in list(parent):
+                                parent.remove(hd)
+                                removed = True
+                                break
+                        break
+                if not removed:
+                    return False, f"VM '{vm_name}' の定義に VF {addr} が見つかりません"
+                _define_xml(conn, ET.tostring(root, encoding="unicode"))
+        except libvirt.libvirtError as e:
+            return False, f"VM定義からの除去に失敗しました: {e}"
+        return True, f"VF {addr} の割り当てを VM '{vm_name}' から解除しました"
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _sriov_install_driver():
+    """SR-IOV 対応 i915-sriov-dkms ドライバを導入する (Arch/CachyOS 向け)。
+
+    手順: 対応リリースのパッケージ取得 -> pacman -U (DKMS ビルド)
+    -> kernel cmdline 追記 (limine) -> initramfs/ブート再構築。
+    反映にはホスト再起動が必要。戻り値: (ok, details, needs_reboot)。"""
+    details = []
+    needs_reboot = False
+    pf = _sriov_find_pf()
+    if pf is None:
+        return False, ["SR-IOV 対応の Intel iGPU (PF) が見つかりません"], False
+    if not _shutil.which("pacman"):
+        return False, ["ドライバ導入ボタンは pacman (Arch/CachyOS) 環境専用です。Debian/Ubuntu では strongtz/i915-sriov-dkms の手動手順を使用してください。"], False
+    # カーネル版から対応リリースを選ぶ (repo README の対応表)
+    kver = os.uname().release if hasattr(os, "uname") else ""
+    m = _re.match(r"^(\d+)\.(\d+)", kver)
+    if not m:
+        return False, [f"カーネル版を判定できません: {kver}"], False
+    kv = (int(m.group(1)), int(m.group(2)))
+    if kv >= (6, 18):
+        tag = None  # latest
+    elif (6, 13) <= kv <= (6, 17):
+        tag = "2025.12.10.2"
+    elif (6, 8) <= kv <= (6, 12):
+        tag = "2025.07.22"
+    else:
+        return False, [f"カーネル {kver} は i915-sriov-dkms の対応範囲外です (6.8〜7.3)"], False
+
+    def _pac_install(pkgs, timeout=900):
+        r = _sriov_run(["pacman", "-S", "--needed", "--noconfirm"] + pkgs, timeout=timeout)
+        tail = ((r.stdout or "") + (r.stderr or ""))[-500:]
+        return r.returncode == 0, tail
+
+    # 1. 前提パッケージ (dkms / git / base-devel / カーネルヘッダ)
+    build_dir = f"/lib/modules/{kver}/build"
+    pkgs = ["dkms", "git", "base-devel"]
+    if not os.path.isdir(build_dir):
+        flavour = kver.split("-")[-1] if "-" in kver else ""
+        candidates = []
+        if flavour:
+            candidates.append(f"linux-{flavour}-headers")
+        candidates += ["linux-cachyos-headers", "linux-headers", "linux-lts-headers", "linux-zen-headers"]
+        seen = set()
+        picked = None
+        for cand in candidates:
+            if cand in seen:
+                continue
+            seen.add(cand)
+            try:
+                r = _sriov_run(["pacman", "-Si", cand], timeout=60)
+            except Exception:
+                continue
+            if r.returncode == 0:
+                picked = cand
+                break
+        if picked:
+            pkgs.append(picked)
+            details.append(f"カーネルヘッダを導入します: {picked}")
+        else:
+            details.append(f"警告: 対応ヘッダパッケージが見つかりませんでした ({build_dir} なし)。DKMS ビルドで失敗する可能性があります。")
+    ok, tail = _pac_install(pkgs)
+    details.append(f"前提パッケージ導入 ({' '.join(pkgs)}): {'OK' if ok else '失敗'}")
+    if not ok:
+        details.append(tail[-300:])
+        return False, details, False
+
+    # 2. ドライバ本体 (導入済みならスキップ)
+    if _sriov_driver_state()["dkms_installed"]:
+        details.append("i915-sriov-dkms は導入済みのためダウンロードはスキップしました")
+    else:
+        try:
+            import urllib.request as _urlreq
+            import urllib.error as _urlerr
+
+            api_url = (f"https://api.github.com/repos/{SRIOV_REPO}/releases/latest" if tag is None
+                       else f"https://api.github.com/repos/{SRIOV_REPO}/releases/tags/{tag}")
+            req = _urlreq.Request(api_url, headers={"User-Agent": "vm-manage-sriov"})
+            with _urlreq.urlopen(req, timeout=60) as resp:
+                release = _json.loads(resp.read().decode("utf-8"))
+            asset_url = ""
+            asset_name = ""
+            for asset in release.get("assets", []):
+                if str(asset.get("name", "")).endswith(".pkg.tar.zst"):
+                    asset_url = asset.get("browser_download_url", "")
+                    asset_name = asset.get("name", "")
+                    break
+            if not asset_url:
+                details.append("リリースパッケージ (.pkg.tar.zst) が見つかりませんでした")
+                return False, details, False
+            details.append(f"ダウンロード: {asset_name} (tag={release.get('tag_name')})")
+            import tempfile as _tempfile
+
+            tmpdir = _tempfile.mkdtemp(prefix="vmm-sriov-")
+            pkg_path = os.path.join(tmpdir, asset_name)
+            req = _urlreq.Request(asset_url, headers={"User-Agent": "vm-manage-sriov"})
+            with _urlreq.urlopen(req, timeout=300) as resp, open(pkg_path, "wb") as f:
+                _shutil.copyfileobj(resp, f)
+            r = _sriov_run(["pacman", "-U", "--noconfirm", pkg_path], timeout=1500)
+            tail = ((r.stdout or "") + (r.stderr or ""))[-800:]
+            if r.returncode != 0:
+                details.append(f"pacman -U 失敗 (rc={r.returncode}): {tail[-400:]}")
+                return False, details, False
+            details.append("i915-sriov-dkms を導入しました (DKMS ビルド完了)")
+        except Exception as e:
+            details.append(f"ドライバの取得・導入に失敗しました: {e}")
+            return False, details, False
+
+    # 3. kernel cmdline (limine の場合のみ自動追記。それ以外は手順を表示)
+    params = ["intel_iommu=on", "i915.enable_guc=3", "i915.max_vfs=7", "module_blacklist=xe"]
+    if os.path.isfile("/boot/limine.conf"):
+        _changed, d1 = _single_gpu_update_limine_cmdline(params)
+        details.extend(d1)
+        # limine-entry-tool 経由で再生成しても維持される drop-in
+        if _shutil.which("limine-entry-tool") or os.path.isfile("/usr/sbin/limine-entry-tool"):
+            dropin_path = "/etc/limine-entry-tool.d/i915-sriov.conf"
+            content = (
+                "# intel iGPU SR-IOV (vm-manage が自動生成)\n"
+                f"KERNEL_CMDLINE[default]+={' '.join(params)}\n"
+            )
+            ok_w, msg_w = _sriov_write_file(dropin_path, content)
+            details.append(msg_w if ok_w else f"drop-in 書き込み失敗: {msg_w}")
+        needs_reboot = True
+    else:
+        details.append(
+            "limine.conf が無いため kernel cmdline は自動変更していません。"
+            "ブートローダの設定に以下を追加してください: " + " ".join(params)
+        )
+        needs_reboot = True
+
+    # 4. initramfs / ブート再構築
+    ok_boot, d2 = _single_gpu_rebuild_boot()
+    details.extend(d2)
+
+    # 5. Secure Boot 警告 (署名なし DKMS モジュールは読み込めない)
+    try:
+        sb_path = os.path.join(_glob.glob("/sys/firmware/efi/efivars/SecureBoot-*")[0]) if _glob.glob("/sys/firmware/efi/efivars/SecureBoot-*") else ""
+    except Exception:
+        sb_path = ""
+    if sb_path:
+        try:
+            with open(sb_path, "rb") as f:
+                data = f.read()
+            if data and data[-1] == 1:
+                details.append("警告: Secure Boot が有効です。署名なしの DKMS モジュールは読み込めないため、無効化するかモジュール署名が必要です。")
+        except OSError:
+            pass
+
+    details.append("ホスト再起動後に SR-IOV ドライバが有効化されます")
+    _sriov_log("SR-IOVドライバ導入\n" + "\n".join(f"- {x}" for x in details))
+    return True, details, needs_reboot
+
+
+@app.route("/api/sriov/status")
+def api_sriov_status():
+    return jsonify(_sriov_status())
+
+
+@app.route("/api/sriov/vfs", methods=["POST"])
+def api_sriov_set_vfs():
+    data = request.get_json(silent=True) or {}
+    ok, msg = _sriov_set_numvfs(data.get("count"))
+    if not ok:
+        return jsonify({"error": msg}), 400
+    _sriov_log(f"VF数変更: {msg}")
+    return jsonify({"success": True, "message": msg, "status": _sriov_status()})
+
+
+@app.route("/api/sriov/systemd", methods=["POST"])
+def api_sriov_systemd():
+    data = request.get_json(silent=True) or {}
+    action = (data.get("action") or "").strip().lower()
+    if action == "install":
+        ok, details = _sriov_systemd_install(data.get("count", 1))
+        _sriov_log("systemd登録\n" + "\n".join(f"- {x}" for x in details))
+        if not ok:
+            return jsonify({"error": details[-1] if details else "登録に失敗しました", "details": details}), 400
+        return jsonify({"success": True, "details": details, "status": _sriov_status()})
+    elif action == "remove":
+        ok, details = _sriov_systemd_remove()
+        _sriov_log("systemd登録解除\n" + "\n".join(f"- {x}" for x in details))
+        if not ok:
+            return jsonify({"error": details[-1] if details else "解除に失敗しました", "details": details}), 400
+        return jsonify({"success": True, "details": details, "status": _sriov_status()})
+    return jsonify({"error": "action は install/remove を指定してください"}), 400
+
+
+@app.route("/api/sriov/driver-install", methods=["POST"])
+def api_sriov_driver_install():
+    ok, details, needs_reboot = _sriov_install_driver()
+    status = _sriov_status()
+    if not ok:
+        return jsonify({"error": details[-1] if details else "ドライバ導入に失敗しました", "details": details, "status": status}), 400
+    return jsonify({"success": True, "details": details, "needs_reboot": needs_reboot, "status": status})
+
+
+@app.route("/api/vm/<name>/sriov-vf", methods=["POST"])
+def api_sriov_vm_vf(name):
+    data = request.get_json(silent=True) or {}
+    action = (data.get("action") or "").strip().lower()
+    addr = (data.get("address") or "").strip().lower()
+    if action not in ("attach", "detach"):
+        return jsonify({"error": "action は attach/detach を指定してください"}), 400
+    if _sriov_parse_pci(addr) is None:
+        return jsonify({"error": "address の形式が不正です (例: 0000:00:02.1)"}), 400
+    pf = _sriov_find_pf()
+    if pf is None:
+        return jsonify({"error": "SR-IOV 対応の Intel iGPU (PF) が見つかりません"}), 400
+    vf_addrs = {vf["pci_address"] for vf in _sriov_list_vfs(pf["pci_address"])}
+    if addr not in vf_addrs:
+        return jsonify({"error": f"{addr} は SR-IOV VF として存在しません (先にVFを作成してください)"}), 400
+    assigned = _sriov_assigned_map()
+    if action == "attach":
+        cur = assigned.get(addr)
+        if cur and cur[0] != name:
+            return jsonify({"error": f"VF {addr} は既に VM '{cur[0]}' に割り当てられています"}), 400
+        if cur and cur[0] == name:
+            return jsonify({"success": True, "message": "割り当て済みです", "status": _sriov_status()})
+        if _sriov_parse_pci(pf["pci_address"]) == _sriov_parse_pci(addr):
+            return jsonify({"error": "PF 自体はパススルーできません (VF を指定してください)"}), 400
+        ok_bind, msg_bind = _sriov_bind_vfio(addr)
+        if not ok_bind:
+            return jsonify({"error": msg_bind}), 400
+        ok, msg = _sriov_attach_vm(name, addr)
+        if not ok:
+            _sriov_unbind_vfio(addr)
+            return jsonify({"error": msg}), 400
+        _sriov_log(f"VF割当て: VM={name} VF={addr}")
+        return jsonify({"success": True, "message": msg, "status": _sriov_status()})
+    else:
+        ok, msg = _sriov_detach_vm(name, addr)
+        if not ok:
+            return jsonify({"error": msg}), 400
+        _sriov_unbind_vfio(addr)
+        _sriov_log(f"VF割当て解除: VM={name} VF={addr}")
+        return jsonify({"success": True, "message": msg, "status": _sriov_status()})
+
+
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=8090, debug=False)

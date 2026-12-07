@@ -74,6 +74,7 @@ libvirt / QEMU 上の仮想マシンを Web ブラウザから管理するため
   - `/etc/modprobe.d/`、`/etc/modules-load.d/`、`mkinitcpio` / `limine` の drop-in を書き込み、initramfs を再ビルド（再起動が必要な場合あり）
   - libvirt の qemu フックでホストのコンソール/ディスプレイマネージャを停止・復元し、同一スロットのオーディオ機能もまとめてパススルー
   - `kvm hidden state=on` や `ioapic driver='kvm'` を定義に追加。作業内容は `~/workspace/vmmanager/vm-gpu.md` に記録
+- **SR-IOV（Intel iGPU）**: 詳細画面のPCIパススルー欄にあるSR-IOVカードから、SR-IOV対応ドライバ（i915-sriov-dkms）の導入、systemdサービス（`intel-i915-sriov.service`）によるVF数の永続化登録、作成したVFのVMへの割り当て・解除を行えます。ホストの画面は維持されたまま、PFから切り出したVFを複数VMにパススルーできます（対応は Iris Xe 世代以降のIntel内蔵GPU等）。ドライバ導入にはホスト再起動が必要で、ゲスト側にもSR-IOV対応ドライバが必要です
 
 ### serv / cachy-UI 連携
 
