@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.4.6.0")
+app = FastAPI(title="cachy-UI", version="v.4.6.1")
 
 
 @app.middleware("http")
@@ -2286,9 +2286,47 @@ def _rewrite_selfex_body(content_type: str, raw: bytes) -> bytes:
 _VMMANAGER_URL_RE = re.compile(
     r'(["\'`])/(api/|static/|vm/|tools/|novnc/)[^"\'`]*'
 )
+# トップページ ("/") は _VMMANAGER_URL_RE では拾えず素通りするため、
+# href 等の属性と location.href / fetch の "/" だけを対象に書き換える。
+# 書き換えないと埋め込み iframe 内で cachy-UI の "/" へ遷移して入れ子になる。
+# split('/') や '/' + prefix (IP 表記) のような通常の文字列は対象外にする。
+_VMMANAGER_ROOT_ATTR_RE = re.compile(r'\b(href|src|action)(\s*=\s*)(["\'])/\3')
+_VMMANAGER_ROOT_JS_RE = re.compile(
+    r'((?:window\.)?location(?:\.href)?\s*=\s*'
+    r'|(?:window\.)?location\.(?:replace|assign)\s*\(\s*'
+    r'|fetch\s*\(\s*)(["\'])/\2'
+)
 _VMMANAGER_WS_URL_RE = re.compile(
     r'(wss?://[^"\'`/]+)/(websockify)'
 )
+
+
+def _rewrite_vmmanager_location(location: str) -> str:
+    """VM Manager からのリダイレクト先を cachy-UI の /vmmanager/ 配下にする。
+
+    絶対パス ("/", "/vm/...") とアップストリーム自身への絶対 URL だけを
+    対象にし、外部 URL はそのまま返す。
+    """
+    if not location:
+        return location
+    parsed = urllib.parse.urlparse(location)
+    upstream_netloc = urllib.parse.urlparse(VMMANAGER_UPSTREAM).netloc
+    if parsed.scheme or parsed.netloc:
+        if parsed.netloc != upstream_netloc:
+            return location
+    elif not parsed.path.startswith("/"):
+        return location
+    path = parsed.path or "/"
+    if path == VMMANAGER_PREFIX or path.startswith(VMMANAGER_PREFIX + "/"):
+        prefixed = path
+    else:
+        prefixed = f"{VMMANAGER_PREFIX}{path}"
+    suffix = ""
+    if parsed.query:
+        suffix += "?" + parsed.query
+    if parsed.fragment:
+        suffix += "#" + parsed.fragment
+    return prefixed + suffix
 
 
 def _rewrite_vmmanager_body(content_type: str, raw: bytes, host: str | None = None) -> bytes:
@@ -2326,6 +2364,15 @@ def _rewrite_vmmanager_body(content_type: str, raw: bytes, host: str | None = No
     if "application/json" not in content_type:
         text = _VMMANAGER_URL_RE.sub(
             lambda m: f"{m.group(1)}{VMMANAGER_PREFIX}/{m.group(2)}{m.group(0).split('/', 2)[2]}",
+            text,
+        )
+        # トップページ "/" へのリンク・遷移・fetch は対象を絞って書き換える
+        text = _VMMANAGER_ROOT_ATTR_RE.sub(
+            lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{VMMANAGER_PREFIX}/{m.group(3)}",
+            text,
+        )
+        text = _VMMANAGER_ROOT_JS_RE.sub(
+            lambda m: f"{m.group(1)}{m.group(2)}{VMMANAGER_PREFIX}/{m.group(2)}",
             text,
         )
     return text.encode("utf-8") if text != original else raw
@@ -2712,6 +2759,11 @@ async def vmmanager_proxy(request: Request, asset_path: str):
     out_headers = {
         k: v for k, v in resp_headers.items() if k.lower() not in excluded
     }
+    # Flask の redirect (url_for) は "/" や "/vm/..." を返すため、
+    # そのままでは cachy-UI 直下への遷移 (入れ子) になる。配下に付け替えて渡す。
+    location = _response_header(resp_headers, "Location")
+    if location:
+        out_headers["Location"] = _rewrite_vmmanager_location(location)
     out_headers["Cache-Control"] = "no-store"
     return Response(
         content=raw, status_code=status, headers=out_headers,

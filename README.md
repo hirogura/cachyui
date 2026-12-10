@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.4.6.0**
+現在のバージョン: **v.4.6.1**
+
+## v.4.6.1 の主な変更点
+
+- VM Manager の埋め込み表示で「一覧 / SSHターミナル」(トップページへのリンク) を押すと、cachy-UI のトップページが入れ子に表示される問題を修正しました。VM Manager のトップページ (`/`) へのリンク・遷移・リダイレクトを `/vmmanager/` 配下に書き換えるようにしています。
 
 ## v.4.6.0 の主な変更点
 

@@ -889,7 +889,7 @@ function vmAction(action) {
             });
         })
         .then(r => r.json())
-        .then(d => { if (d.error) alert('エラー: ' + d.error); else window.location.href = '/'; })
+        .then(d => { if (d.error) alert('エラー: ' + d.error); else window.location.href = '{{ url_for("index") }}'; })
         .catch(err => alert('通信エラー: ' + err));
         return;
     }
