@@ -3204,17 +3204,47 @@ def api_snapshots(name):
             state = root.findtext("state", "unknown")
             sname = root.findtext("name", "")
             desc = root.findtext("description", "")
+            parent = root.findtext("parent/name", "") or None
+            # kind: 稼働中採取の外部スナップショットは disk snapshot="external" を持つ。
+            # 停止中採取は internal (state=shutoff)。メモリ込みのフルシステム採取は running。
+            disk_modes = [d.get("snapshot") for d in root.findall("disks/disk")]
+            if "external" in disk_modes:
+                kind = "external"
+            elif "internal" in disk_modes:
+                kind = "internal"
+            else:
+                kind = "unknown"
             snapshots.append({
                 "name": sname,
                 "state": state,
                 "creation": int(creation) if creation else 0,
                 "description": desc,
+                "kind": kind,
+                "parent": parent,
             })
     except libvirt.libvirtError:
         pass
     conn.close()
     snapshots.sort(key=lambda s: s["creation"], reverse=True)
     return jsonify(snapshots)
+
+
+def _snapshot_kind_from_xml(xml_str):
+    """スナップショットXMLから external/internal/unknown を判定する (一覧表示・削除時の案内用)。"""
+    try:
+        root = ET.fromstring(xml_str)
+    except ET.ParseError:
+        return None, None, None
+    disk_modes = [d.get("snapshot") for d in root.findall("disks/disk")]
+    if "external" in disk_modes:
+        kind = "external"
+    elif "internal" in disk_modes:
+        kind = "internal"
+    else:
+        kind = "unknown"
+    parent_el = root.find("parent/name")
+    parent = parent_el.text if parent_el is not None else None
+    return kind, parent, root.findtext("state", "unknown")
 
 
 @app.route("/api/vm/<name>/snapshot-create", methods=["POST"])
@@ -3226,27 +3256,84 @@ def api_snapshot_create(name):
         conn.close()
         return jsonify({"error": f"VM '{name}' が見つかりません"}), 404
 
-    config = request.json or {}
-    snap_name = config.get("name", "").strip()
-    snap_desc = config.get("description", "").strip()
-
-    if not snap_name:
-        import datetime
-        snap_name = datetime.datetime.now().strftime("snap-%Y%m%d-%H%M%S")
-
-    snap_xml = f"""<domainsnapshot>
-    <name>{snap_name}</name>
-    <description>{snap_desc}</description>
-</domainsnapshot>"""
-
     try:
+        config = request.json or {}
+        snap_name = (config.get("name") or "").strip()
+        snap_desc = (config.get("description") or "").strip()
+        want_quiesce = bool(config.get("quiesce"))
+
+        if not snap_name:
+            import datetime
+            snap_name = datetime.datetime.now().strftime("snap-%Y%m%d-%H%M%S")
+        # 外部スナップショットではスナップショット名がファイル名生成に使われるため
+        # パスを含む名前を弾く (libvirt側でも '/' は拒否されるが、事前に分かりやすく返す)。
+        if "/" in snap_name or "\\" in snap_name or snap_name in (".", ".."):
+            return jsonify({"error": "スナップショット名に '/' は使用できません"}), 400
+
+        # 名前・説明のXMLエスケープを確実にするため ElementTree で組み立てる。
+        snap_root = ET.Element("domainsnapshot")
+        ET.SubElement(snap_root, "name").text = snap_name
+        ET.SubElement(snap_root, "description").text = snap_desc
+        snap_xml = ET.tostring(snap_root, encoding="unicode")
+
+        is_active = dom.isActive()
+        paused = False
+        try:
+            paused = dom.state()[0] == libvirt.VIR_DOMAIN_PAUSED
+        except libvirt.libvirtError:
+            pass
+
+        # 稼働中 (一時停止中を含む) は内部スナップショットを作成できない構成が多い
+        #   例: UEFI (raw形式NVRAM) のVMでは internal snapshot が unsupported になり、
+        #   メモリ込みの採取 (LIVE) は virtio-vga-gl 等で "virgl is not yet migratable" と失敗する。
+        # よって稼働中は DISK_ONLY の外部スナップショット (ディスクのみ・メモリ含まず) を原子的に採取する。
+        # 停止中は従来どおり内部スナップショットを作成する。
+        disk_only = bool(is_active)
         flags = libvirt.VIR_DOMAIN_SNAPSHOT_CREATE_ATOMIC
-        dom.snapshotCreateXML(snap_xml, flags)
+        attempts = []
+        if disk_only:
+            flags |= libvirt.VIR_DOMAIN_SNAPSHOT_CREATE_DISK_ONLY
+            if want_quiesce and not paused:
+                attempts.append(flags | libvirt.VIR_DOMAIN_SNAPSHOT_CREATE_QUIESCE)
+            attempts.append(flags)
+        else:
+            attempts.append(flags)
+
+        quiesced = False
+        last_error = None
+        for idx, attempt_flags in enumerate(attempts):
+            try:
+                dom.snapshotCreateXML(snap_xml, attempt_flags)
+                quiesced = bool(attempt_flags & libvirt.VIR_DOMAIN_SNAPSHOT_CREATE_QUIESCE)
+                last_error = None
+                break
+            except libvirt.libvirtError as e:
+                last_error = e
+                # ATOMIC 指定時は失敗時に部分変更が残らないため、quiesce失敗時は
+                # 凍結なしで再試行してよい (ゲストエージェント未導入VMでも採取できる)。
+                if idx == len(attempts) - 1:
+                    return jsonify({"error": str(e)}), 400
+        if last_error is not None:
+            return jsonify({"error": str(last_error)}), 400
+
+        snap_state = "disk-snapshot" if disk_only else "shutoff"
+        try:
+            created = dom.snapshotLookupByName(snap_name, 0)
+            _, _, created_state = _snapshot_kind_from_xml(created.getXMLDesc(0))
+            if created_state:
+                snap_state = created_state
+        except libvirt.libvirtError:
+            pass
+        return jsonify({
+            "success": True,
+            "name": snap_name,
+            "live": disk_only,
+            "disk_only": disk_only,
+            "quiesced": quiesced,
+            "state": snap_state,
+        })
+    finally:
         conn.close()
-        return jsonify({"success": True})
-    except libvirt.libvirtError as e:
-        conn.close()
-        return jsonify({"error": str(e)}), 400
 
 
 @app.route("/api/vm/<name>/snapshot-delete", methods=["POST"])
@@ -3258,19 +3345,63 @@ def api_snapshot_delete(name):
         conn.close()
         return jsonify({"error": f"VM '{name}' が見つかりません"}), 404
 
-    snap_name = (request.json or {}).get("name", "")
-    if not snap_name:
-        conn.close()
-        return jsonify({"error": "スナップショット名が必要です"}), 400
-
     try:
-        snap = dom.snapshotLookupByName(snap_name, 0)
-        snap.delete(0)
-        conn.close()
+        snap_name = (request.json or {}).get("name", "")
+        if not snap_name:
+            return jsonify({"error": "スナップショット名が必要です"}), 400
+
+        try:
+            snap = dom.snapshotLookupByName(snap_name, 0)
+        except libvirt.libvirtError as e:
+            return jsonify({"error": str(e)}), 400
+        # 内部/外部スナップショット混在時の削除制約を、失敗時に案内できるよう事前に把握する。
+        #   - 外部スナップショットの親が内部スナップショットの場合、稼働中は削除できない
+        #   - 内部スナップショットを削除対象とし子に外部スナップショットがある場合も同様
+        mixed_hint = ""
+        try:
+            kind, parent, _st = _snapshot_kind_from_xml(snap.getXMLDesc(0))
+            parent_kind = None
+            if parent:
+                try:
+                    parent_kind, _, _ = _snapshot_kind_from_xml(
+                        dom.snapshotLookupByName(parent, 0).getXMLDesc(0))
+                except libvirt.libvirtError:
+                    parent_kind = None
+            has_external_child = False
+            has_child = False
+            for other in dom.listAllSnapshots(0):
+                if other.getName() == snap_name:
+                    continue
+                o_kind, o_parent, _ = _snapshot_kind_from_xml(other.getXMLDesc(0))
+                if o_parent == snap_name:
+                    has_child = True
+                    if o_kind == "external":
+                        has_external_child = True
+            if (kind == "external" and parent_kind == "internal") or (kind == "internal" and has_external_child):
+                mixed_hint = (
+                    "内部スナップショットと外部スナップショットが混在する構成では稼働中のまま削除できません。"
+                    "VMを停止し、内部スナップショットへ戻してから削除してください"
+                    "（外部スナップショット側のファイルがプールに残る場合があります）。"
+                )
+            elif kind == "external" and has_child:
+                # 外部スナップショットは新しいもの (子スナップショット) から順に削除する制約がある。
+                mixed_hint = (
+                    "この外部スナップショットには新しいスナップショットがぶら下がっているため削除できません。"
+                    "新しいスナップショットから順に削除してください。"
+                )
+        except libvirt.libvirtError:
+            pass
+
+        try:
+            snap.delete(0)
+        except libvirt.libvirtError as e:
+            msg = str(e)
+            if mixed_hint:
+                msg = f"{msg}（{mixed_hint}）"
+            return jsonify({"error": msg}), 400
         return jsonify({"success": True})
-    except libvirt.libvirtError as e:
+    finally:
         conn.close()
-        return jsonify({"error": str(e)}), 400
 
 
 @app.route("/api/vm/<name>/snapshot-revert", methods=["POST"])
@@ -3282,28 +3413,32 @@ def api_snapshot_revert(name):
         conn.close()
         return jsonify({"error": f"VM '{name}' が見つかりません"}), 404
 
-    was_running = dom.isActive()
-    if was_running:
-        try:
-            dom.destroy()
-        except libvirt.libvirtError as e:
-            conn.close()
-            return jsonify({"error": f"VMの強制停止に失敗しました: {e}"}), 500
-
-    snap_name = (request.json or {}).get("name", "")
-    if not snap_name:
-        conn.close()
-        return jsonify({"error": "スナップショット名が必要です"}), 400
-
     try:
-        snap = dom.snapshotLookupByName(snap_name, 0)
-        flags = libvirt.VIR_DOMAIN_SNAPSHOT_REVERT_RUNNING
-        dom.revertToSnapshot(snap, flags)
-        conn.close()
+        # VMを止める前に名前とスナップショットの存在を検証する
+        # (従来は検証前に強制停止していたため、名前なしリクエストでVMが落ちる問題があった)。
+        snap_name = (request.json or {}).get("name", "")
+        if not snap_name:
+            return jsonify({"error": "スナップショット名が必要です"}), 400
+        try:
+            snap = dom.snapshotLookupByName(snap_name, 0)
+        except libvirt.libvirtError as e:
+            return jsonify({"error": str(e)}), 400
+
+        was_running = dom.isActive()
+        if was_running:
+            try:
+                dom.destroy()
+            except libvirt.libvirtError as e:
+                return jsonify({"error": f"VMの強制停止に失敗しました: {e}"}), 500
+
+        try:
+            flags = libvirt.VIR_DOMAIN_SNAPSHOT_REVERT_RUNNING
+            dom.revertToSnapshot(snap, flags)
+        except libvirt.libvirtError as e:
+            return jsonify({"error": str(e)}), 400
         return jsonify({"success": True, "was_running": was_running})
-    except libvirt.libvirtError as e:
+    finally:
         conn.close()
-        return jsonify({"error": str(e)}), 400
 
 
 @app.route("/api/vm/<name>/vnc-info")

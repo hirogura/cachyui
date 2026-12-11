@@ -76,6 +76,7 @@
         <h2><i class="fas fa-camera"></i> スナップショット</h2>
         <button class="btn btn-primary btn-sm" onclick="createSnapshot()"><i class="fas fa-plus"></i> 作成</button>
     </div>
+    <p style="color:var(--text-secondary);font-size:11px;margin:0 0 8px">稼働中はディスクのみの外部スナップショットを作成します（メモリ状態は含みません。復元時はディスクを採取時点に戻して起動します）。停止中は内部スナップショットを作成します。</p>
     <div id="snapshot-list">
         <p style="color:var(--text-muted);font-size:11px">読み込み中...</p>
     </div>
@@ -1457,6 +1458,13 @@ function loadVmIp() {
     });
 }
 
+function snapEscHtml(t) {
+    return String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+}
+function snapEscAttrJson(v) {
+    return JSON.stringify(String(v ?? '')).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+}
+
 function loadSnapshots() {
     fetch(`/api/vm/${encodeURIComponent(VM_NAME)}/snapshots`).then(r => r.json()).then(snaps => {
         const el = document.getElementById('snapshot-list');
@@ -1464,18 +1472,26 @@ function loadSnapshots() {
             el.innerHTML = '<p style="color:var(--text-secondary)">スナップショットはありません</p>';
             return;
         }
+        const stateLabels = {
+            'running': '稼働中',
+            'disk-snapshot': '稼働中採取（ディスクのみ）',
+            'shutoff': '停止中',
+            'paused': '一時停止中',
+        };
         let html = '<table><thead><tr><th>名前</th><th>状態</th><th>作成日時</th><th>説明</th><th></th></tr></thead><tbody>';
         snaps.forEach(s => {
             const date = s.creation ? new Date(s.creation * 1000).toLocaleString('ja-JP') : '-';
-            const stateLabel = s.state === 'running' ? '稼働中' : s.state === 'shutoff' ? '停止中' : s.state;
+            const stateLabel = stateLabels[s.state] || s.state;
+            const badgeCls = (s.state === 'running' || s.state === 'disk-snapshot') ? 'status-running' : 'status-stopped';
+            const kindLabel = s.kind === 'external' ? '外部（ディスクのみ）' : s.kind === 'internal' ? '内部' : '';
             html += `<tr>`;
-            html += `<td><strong>${s.name}</strong></td>`;
-            html += `<td><span class="status-badge status-${s.state === 'running' ? 'running' : 'stopped'}">${stateLabel}</span></td>`;
+            html += `<td><strong>${snapEscHtml(s.name)}</strong>${kindLabel ? `<div style="font-size:0.8em;color:var(--text-secondary)">${kindLabel}${s.parent ? ' / 親: ' + snapEscHtml(s.parent) : ''}</div>` : ''}</td>`;
+            html += `<td><span class="status-badge ${badgeCls}">${snapEscHtml(stateLabel)}</span></td>`;
             html += `<td style="font-size:0.85em">${date}</td>`;
-            html += `<td style="font-size:0.85em;color:var(--text-secondary)">${s.description || '-'}</td>`;
+            html += `<td style="font-size:0.85em;color:var(--text-secondary)">${snapEscHtml(s.description || '-')}</td>`;
             html += `<td style="white-space:nowrap">`;
-            html += `<button class="btn btn-info btn-sm" onclick="revertSnapshot('${s.name}')" title="元に戻す"><i class="fas fa-undo"></i></button> `;
-            html += `<button class="btn btn-danger btn-sm" onclick="deleteSnapshot('${s.name}')" title="削除"><i class="fas fa-trash"></i></button>`;
+            html += `<button class="btn btn-info btn-sm" onclick="revertSnapshot(${snapEscAttrJson(s.name)}, ${snapEscAttrJson(s.state)})" title="元に戻す"><i class="fas fa-undo"></i></button> `;
+            html += `<button class="btn btn-danger btn-sm" onclick="deleteSnapshot(${snapEscAttrJson(s.name)})" title="削除"><i class="fas fa-trash"></i></button>`;
             html += `</td></tr>`;
         });
         html += '</tbody></table>';
@@ -1492,9 +1508,13 @@ function createSnapshot() {
     const modal = document.createElement('div');
     modal.id = 'snapshot-create-modal';
     modal.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:1000';
+    const snapIsActive = {{ 'true' if is_active else 'false' }};
     modal.innerHTML = `
     <div style="background:var(--bg-card);border-radius:8px;padding:20px;min-width:380px;max-width:90vw">
         <h3 style="margin-top:0">スナップショット作成</h3>
+        ${snapIsActive
+            ? '<p style="color:var(--text-secondary);font-size:12px;margin:0 0 12px">稼働中のため、ディスクのみの外部スナップショットを作成します（メモリ状態は含みません）。</p>'
+            : '<p style="color:var(--text-secondary);font-size:12px;margin:0 0 12px">停止中のため、内部スナップショットを作成します。</p>'}
         <div class="form-group">
             <label>名前</label>
             <input type="text" id="snap-name" placeholder="空なら自動生成" style="width:100%">
@@ -1503,6 +1523,11 @@ function createSnapshot() {
             <label>説明</label>
             <input type="text" id="snap-desc" placeholder="オプション" style="width:100%">
         </div>
+        ${snapIsActive ? `<div class="form-group">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px">
+                <input type="checkbox" id="snap-quiesce"> ゲストエージェントでファイルシステムを凍結して採取する（qemu-guest-agent導入時のみ。未導入・失敗時は凍結なしで自動フォールバック）
+            </label>
+        </div>` : ''}
         <div style="text-align:right;margin-top:15px">
             <button type="button" class="btn btn-secondary" onclick="document.getElementById('snapshot-create-modal').remove()" style="margin-right:8px">キャンセル</button>
             <button type="button" class="btn btn-primary" onclick="confirmCreateSnapshot()">作成</button>
@@ -1514,20 +1539,37 @@ function createSnapshot() {
 function confirmCreateSnapshot() {
     const name = document.getElementById('snap-name').value.trim();
     const desc = document.getElementById('snap-desc').value.trim();
-    if (!confirm('スナップショットを作成しますか？')) return;
+    const quiesceEl = document.getElementById('snap-quiesce');
+    const wantQuiesce = quiesceEl ? quiesceEl.checked : false;
+    const confirmMsg = quiesceEl
+        ? '稼働中のままスナップショットを作成しますか？\nディスクのみ（外部）を採取します。メモリ状態は含まれません。'
+        : 'スナップショットを作成しますか？';
+    if (!confirm(confirmMsg)) return;
     document.getElementById('snapshot-create-modal').remove();
     fetch(`/api/vm/${encodeURIComponent(VM_NAME)}/snapshot-create`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({name: name, description: desc})
+        body: JSON.stringify({name: name, description: desc, quiesce: wantQuiesce})
     })
     .then(r => r.json())
-    .then(d => { if (d.error) alert('エラー: ' + d.error); else { alert('作成しました'); loadSnapshots(); }})
+    .then(d => {
+        if (d.error) { alert('エラー: ' + d.error); return; }
+        let msg = '作成しました';
+        if (d.live) {
+            msg = d.quiesced
+                ? '稼働中のままスナップショットを作成しました（ディスクのみ・FS凍結あり）'
+                : '稼働中のままスナップショットを作成しました（ディスクのみ）';
+            if (wantQuiesce && !d.quiesced) msg += '\n※ゲストエージェントの凍結は行われませんでした';
+        }
+        alert(msg);
+        loadSnapshots();
+    })
     .catch(err => alert('通信エラー: ' + err));
 }
 
-function revertSnapshot(snapName) {
-    if (!confirm(`スナップショット「${snapName}」に元に戻しますか？\n現在の状態は失われます。`)) return;
+function revertSnapshot(snapName, snapState) {
+    const diskOnlyNote = snapState === 'disk-snapshot' ? '\nこのスナップショットは稼働中採取のディスクのみです。復元時はディスクを採取時点に戻して起動します。' : '';
+    if (!confirm(`スナップショット「${snapName}」に元に戻しますか？\n現在の状態は失われます。${diskOnlyNote}`)) return;
     fetch(`/api/vm/${encodeURIComponent(VM_NAME)}/snapshot-revert`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
