@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.4.7.0**
+現在のバージョン: **v.4.8.0**
+
+## v.4.8.0 の主な変更点
+
+- Easy LXD (v3.1.0) のアプリ一覧から selfEx のカードを削除しました（`APP_REGISTRY` からエントリを削除し、README のアプリ一覧表からも除去。コンテナ内にインストール済みの selfEx 本体や登録情報には触れません）。
 
 ## v.4.7.0 の主な変更点
 
