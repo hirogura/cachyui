@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>OpenCode + このPCの画面</title>
+<title>OpenCode + このPCの画面 (SelfRDP)</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Crect x='10' y='7' width='12' height='18' rx='2' fill='%23dbe2ee'/%3E%3Crect x='13.5' y='10.5' width='5' height='11' rx='1' fill='%23182438'/%3E%3C/svg%3E">
 <style>
   html, body { margin:0; height:100%; overflow:hidden; background:#1e1e1e; font-family: system-ui, sans-serif; }
@@ -21,11 +21,11 @@
 </head>
 <body>
 <div id="bar">
-  <span><b>OpenCode</b>（左）＋ <b>このPCの画面</b>（右）</span>
+  <span><b>OpenCode</b>（左）＋ <b>このPCの画面</b>（右・SelfRDP）</span>
   <span class="spacer"></span>
   <button id="btn-reload" type="button">両方再読み込み</button>
   <button id="btn-swap" type="button">左右入替</button>
-  <button id="btn-vnc-full" type="button">VNC全画面</button>
+  <button id="btn-rdp-full" type="button">画面全画面</button>
 </div>
 <div id="wrap">
   <div class="pane" id="pane-left">
@@ -34,7 +34,7 @@
   </div>
   <div id="divider" title="ドラッグで幅を調整"></div>
   <div class="pane" id="pane-right">
-    <div class="label">このPCの画面（VNC）— クリックするとマウス/キーボード操作</div>
+    <div class="label">このPCの画面（SelfRDP）— 右ペインで「接続」を押すとマウス/キーボード操作</div>
     <iframe id="frame-right" title="このPCの画面"></iframe>
   </div>
 </div>
@@ -50,10 +50,11 @@
     if (h === "127.0.0.1" || h === "localhost") return "http://127.0.0.1:49374/";
     return location.protocol + "//" + h + ":3379/";
   }
-  function vncUrl() {
-    var v = params.get("vnc");
-    if (v) return v;
-    return location.origin + "/vnc.html?autoconnect=true&resize=scale";
+  function rdpUrl() {
+    var r = params.get("rdp");
+    if (r) return r;
+    // 右ペインは cachy-UI と同一オリジンで「リモート操作 (SelfRDP)」タブだけを表示する埋め込みモード。
+    return location.origin + "/?view=remotedesktop";
   }
   var left = document.getElementById("frame-left");
   var right = document.getElementById("frame-right");
@@ -69,7 +70,7 @@
   }
   function load() {
     left.src = ocUrl();
-    right.src = vncUrl() + (vncUrl().includes("?") ? "&" : "?") + "r=" + Date.now();
+    right.src = rdpUrl() + (rdpUrl().includes("?") ? "&" : "?") + "r=" + Date.now();
   }
   applyBasis();
   load();
@@ -81,7 +82,7 @@
     if (!swapped) paneL.parentNode.insertBefore(paneR, document.getElementById("divider"));
     applyBasis();
   });
-  document.getElementById("btn-vnc-full").addEventListener("click", function () {
+  document.getElementById("btn-rdp-full").addEventListener("click", function () {
     if (right.requestFullscreen) right.requestFullscreen().catch(function(){});
   });
 

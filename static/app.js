@@ -3934,34 +3934,47 @@ async function restartOpenCodeDesktop() {
   }
 }
 
-// --- Webアプリ: VNC同時表示 (OpenCode とこのPCの画面の分割表示) ---
-async function setupOpenCodeVncScreen() {
-  if (!confirm('VNC同時表示を準備しますか？\n\n'
-      + '・このPCの実画面を x11vnc (localhost) で配信し、noVNC で表示します\n'
-      + '・不足している場合は x11vnc パッケージと websockify を導入します\n'
-      + '・systemd サービスとして登録し、PC再起動後も自動で起動します\n'
-      + '・Tailscale Serve で HTTPS の 6081 番を公開します (テールネットのみ)\n'
-      + '実画面の配信には X11 セッション (:0) が必要です (Wayland セッションでは配信できません)。\n\n'
-      + '準備ができたら「OpenCode (左) + 画面 (右)」の分割ページを開きます。')) return;
+// --- Webアプリ: SelfRDP同時表示 (OpenCode とこのPCの画面の分割表示) ---
+// 右ペインの画面は既存の SelfRDP (KRDP/RDP) を使うため Wayland セッションでも利用できる。
+// SelfRDP が未導入の場合は導入を促さず、「リモート操作」タブへの案内を出す。
+async function setupOpenCodeSelfRdpScreen() {
   const el = document.getElementById('opencode-desktop-info');
+  const gotoRemoteTabButton = '<button type="button" class="btn btn-sm btn-secondary" '
+    + 'onclick="switchTab(\'remotedesktop\')">リモート操作タブへ移動</button>';
   if (el) {
     el.className = 'status-msg show info';
-    el.textContent = 'VNC同時表示を準備しています... (初回はパッケージ導入のため数分かかる場合があります)';
+    el.textContent = 'SelfRDPの状態を確認しています...';
   }
   try {
-    const resp = await fetch('/api/opencode-desktop/vnc/setup', { method: 'POST' });
+    const resp = await fetch('/api/remotedesktop/status');
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
-    if (!data.success) throw new Error(data.message || 'セットアップに失敗しました');
+    if (!data.installed) {
+      if (el) {
+        el.className = 'status-msg show error';
+        el.innerHTML = escapeHtml('SelfRDP同時表示には、先に「リモート操作」タブでSelfRDPを導入してください。')
+          + '<br>' + gotoRemoteTabButton;
+      }
+      return;
+    }
+    if (!data.active) {
+      if (el) {
+        el.className = 'status-msg show error';
+        el.innerHTML = escapeHtml('SelfRDPのサービスが稼働していません。「リモート操作」タブで状態を確認してください。')
+          + '<br>' + gotoRemoteTabButton;
+      }
+      return;
+    }
+    const url = location.origin + '/static/selfrdp-screen.html';
     if (el) {
       el.className = 'status-msg show success';
-      el.innerHTML = escapeHtml(data.message || '準備ができました。')
-        + (data.url ? '<br><a href="' + escapeHtml(data.url) + '" target="_blank" rel="noopener noreferrer">VNC同時表示ページを開く</a>'
-          + ' <code style="user-select:all;">' + escapeHtml(data.url) + '</code>' : '');
+      el.innerHTML = escapeHtml('SelfRDP同時表示の準備ができました。')
+        + '<br><a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">SelfRDP同時表示ページを開く</a>'
+        + ' <code style="user-select:all;">' + escapeHtml(url) + '</code>';
     }
-    if (data.url) window.open(data.url, '_blank');
+    window.open(url, '_blank');
   } catch (e) {
-    showOpenCodeError(`VNC同時表示の準備に失敗しました: ${e.message}`);
+    showOpenCodeError(`SelfRDPの状態確認に失敗しました: ${e.message}`);
   }
 }
 
@@ -4866,6 +4879,13 @@ function refreshFleetView() {
 
 // --- Init ---
 document.addEventListener('DOMContentLoaded', () => {
+  // SelfRDP同時表示の右ペイン用: ?view=remotedesktop のときはサイドバーを隠し、
+  // 「リモート操作」タブだけを表示する (接続UI・入力処理は通常の画面表示と同一)。
+  if (new URLSearchParams(location.search).get('view') === 'remotedesktop') {
+    document.body.classList.add('rdp-embed');
+    switchTab('remotedesktop');
+    return;
+  }
   loadDashboard();
   loadFleetSettings();
   restartFleetTimer();

@@ -279,6 +279,16 @@ body.sidebar-collapsed .btn-sidebar {
   padding: 0.5rem 0;
 }
 
+/* SelfRDP同時表示の右ペイン用埋め込みモード (?view=remotedesktop):
+   サイドバーを隠して「リモート操作」タブだけをペインいっぱいに表示する */
+body.rdp-embed .sidebar { display: none; }
+
+body.rdp-embed .content {
+  margin-left: 0;
+  max-width: none;
+  padding: 0.5rem 0.8rem;
+}
+
 .tab-content { display: none; }
 .tab-content.active { display: block; }
 

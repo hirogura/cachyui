@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.4.9.2**
+現在のバージョン: **v.4.9.3**
+
+## v.4.9.3 の主な変更点
+
+- 「アプリ/設定」の OpenCode Desktop カードの「VNC同時表示」を「SelfRDP同時表示」に置き換えました。x11vnc/noVNC 方式 (systemd サービス2本・Tailscale Serve 6081・専用 venv) は廃止し、分割ページ (`static/selfrdp-screen.html`) の右ペインに既存の SelfRDP (KRDP/RDP) の「リモート操作」タブを埋め込み表示する方式にしました。これにより Wayland セッションでも同時表示が利用できます (x11vnc は XWayland (rootless) の画面を取得できないため方式を変更)。SelfRDP が未導入・未稼働の場合は、分割ページを開かず「先に『リモート操作』タブでSelfRDPを導入してください」と案内してタブへの移動ボタンを表示します。新しい公開ポートは増やしません (分割ページも cachy-UI と同じ 3355 番で配信します)。
 
 ## v.4.9.2 の主な変更点
 
@@ -99,7 +103,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 | Timeshift | あり (rsync/btrfs) | なし (snapper があるため当面外す) |
 | 連携アプリ導入先 | Ubuntu版リポジトリ | このリポジトリに同梱 (外部リポジトリから取得しません) |
 | インストール先 | `/opt/servui` / `servui` ユーザー / `servui.service` | `~/workspace/cachyui/cachyui-main` / プライマリユーザー所有 / `cachyui.service` |
-| ポート | 3355 | 3355 (同じ)。同梱アプリは cachy-UI と同じポート経由 (3329 / 3339 / 3361 / 3362 / 3363 / 3379 / 6081 / 8090 は公開しません) |
+| ポート | 3355 | 3355 (同じ)。同梱アプリは cachy-UI と同じポート経由 (3329 / 3339 / 3361 / 3362 / 3363 / 3379 / 8090 は公開しません) |
 
 ## 機能
 
@@ -121,7 +125,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 | リモートデスクトップ | 同梱の [SelfRDP](https://github.com/hirogura/selfrdp.git) の IronRDP WASM クライアントを内蔵。この PC (127.0.0.1:3389) 専用で、ユーザー名・任意パスワード・解像度を指定して接続。表示は「縮小して全体表示」(既定) / 「ウィンドウに合わせる」 / 「原寸大」から選択。方式は自動判定、描画は軽量化固定。接続中は半角/全角・変換・無変換・Ctrl+Alt+Del・Win・Alt+Tab の特殊キーを送信可能。未導入時はターミナルでインストール (Devolutions Gateway のバイナリのみ公式リリースから取得) |
 | バックアップ/復元 | /iso 内の Clonezilla Live ISO からカーネルを取り出して Limine 起動する無人パーティションバックアップ・復元 (cachyos-clonezilla-auto 方式)。SourceForge から Clonezilla Live ISO を選択・ダウンロードして /iso に保存可能 |
 | Snapper | snapper スナップショットの一覧・作成・復元 (rollback)・削除、複数一括削除、設定 (保持数など) とサブボリュームの管理 |
-| アプリ/設定 | よく使うアプリ (日本語入力・Chrome・Edge・Thunderbird・LibreOffice・VLC・SSH・リモートデスクトップ) のチェック式一括インストールとデスクトップショートカット作成。日本語入力は同梱の `cachyos-mozcjp.sh` を実行。同梱 Ventoy-UI の導入、OpenCode Desktop の導入 (pacman + Tailscale Serve の HTTPS:3379 でテールネット内のみ公開) とペアリングリンク・パスワード表示、VNC同時表示 (このPCの実画面を x11vnc/noVNC (Tailscale Serve 6081) で配信し、OpenCode (左) + 画面 (右) の分割ページを開く)、ノートPCの蓋閉じスリープ抑止、pacman ロックファイル削除、旧 simdjson への切り戻し |
+| アプリ/設定 | よく使うアプリ (日本語入力・Chrome・Edge・Thunderbird・LibreOffice・VLC・SSH・リモートデスクトップ) のチェック式一括インストールとデスクトップショートカット作成。日本語入力は同梱の `cachyos-mozcjp.sh` を実行。同梱 Ventoy-UI の導入、OpenCode Desktop の導入 (pacman + Tailscale Serve の HTTPS:3379 でテールネット内のみ公開) とペアリングリンク・パスワード表示、SelfRDP同時表示 (OpenCode (左) + このPCの画面 (右・SelfRDP) の分割ページを開く。未導入時は「リモート操作」タブへの案内を表示)、ノートPCの蓋閉じスリープ抑止、pacman ロックファイル削除、旧 simdjson への切り戻し |
 | スピードテスト | Ookla 公式 Speedtest CLI のインストールと、日本のサーバーでの回線速度計測 (下り/上り・Ping・ジッタ・パケットロス・結果 URL を表示) |
 | cachy-UI一括管理 | Tailnet内で稼働中のcachy-UI (3355) を自動検出して一覧表示。ピン留めしたサーバーをページ上部に固定表示し、更新間隔 (5秒〜1分) やタブ非表示時の更新停止を設定可能。ホスト名クリックで新しいタブで開く |
 | システム操作 | cachy-UIの再起動・アップデート、PC本体の再起動・シャットダウン |
@@ -310,8 +314,7 @@ sudo systemctl stop cachyui
 
 [別サービス・Tailscale Serve 経由]
     ├── Ventoy-UI :3363  (同梱ソースから導入、別タブで開く)
-    ├── OpenCode :3379   (opencode serve へのプロキシ。cachy-UI とは別公開)
-    └── VNC :6081        (VNC同時表示: noVNC へのプロキシ。cachy-UI とは別公開)
+    └── OpenCode :3379   (opencode serve へのプロキシ。cachy-UI とは別公開)
 ```
 
 ## 開発
