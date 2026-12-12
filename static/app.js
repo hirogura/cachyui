@@ -3934,6 +3934,37 @@ async function restartOpenCodeDesktop() {
   }
 }
 
+// --- Webアプリ: VNC同時表示 (OpenCode とこのPCの画面の分割表示) ---
+async function setupOpenCodeVncScreen() {
+  if (!confirm('VNC同時表示を準備しますか？\n\n'
+      + '・このPCの実画面を x11vnc (localhost) で配信し、noVNC で表示します\n'
+      + '・不足している場合は x11vnc パッケージと websockify を導入します\n'
+      + '・systemd サービスとして登録し、PC再起動後も自動で起動します\n'
+      + '・Tailscale Serve で HTTPS の 6081 番を公開します (テールネットのみ)\n'
+      + '実画面の配信には X11 セッション (:0) が必要です (Wayland セッションでは配信できません)。\n\n'
+      + '準備ができたら「OpenCode (左) + 画面 (右)」の分割ページを開きます。')) return;
+  const el = document.getElementById('opencode-desktop-info');
+  if (el) {
+    el.className = 'status-msg show info';
+    el.textContent = 'VNC同時表示を準備しています... (初回はパッケージ導入のため数分かかる場合があります)';
+  }
+  try {
+    const resp = await fetch('/api/opencode-desktop/vnc/setup', { method: 'POST' });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (!data.success) throw new Error(data.message || 'セットアップに失敗しました');
+    if (el) {
+      el.className = 'status-msg show success';
+      el.innerHTML = escapeHtml(data.message || '準備ができました。')
+        + (data.url ? '<br><a href="' + escapeHtml(data.url) + '" target="_blank" rel="noopener noreferrer">VNC同時表示ページを開く</a>'
+          + ' <code style="user-select:all;">' + escapeHtml(data.url) + '</code>' : '');
+    }
+    if (data.url) window.open(data.url, '_blank');
+  } catch (e) {
+    showOpenCodeError(`VNC同時表示の準備に失敗しました: ${e.message}`);
+  }
+}
+
 // --- Webアプリ: OpenCode Desktop のペアリングリンク / パスワード表示 ---
 // 表示中の値のうち、「コピー」ボタンを出したものだけを保持する (秘密情報は残さない)。
 let opencodeInfoCopyValue = null;
