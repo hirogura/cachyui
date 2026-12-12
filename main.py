@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.4.9.0")
+app = FastAPI(title="cachy-UI", version="v.4.9.1")
 
 
 @app.middleware("http")
@@ -3685,19 +3685,42 @@ async def _ensure_vnc_novnc_web_root() -> bool:
     return r["returncode"] == 0 and os.path.isfile(f"{VNC_NOVNC_DIR}/vnc.html")
 
 
-async def _ensure_vnc_websockify(username: str, home: str) -> str | None:
-    """websockify を解決する。見つからなければ専用 venv へ pip 導入する (プライマリユーザーで実行)。"""
+async def _ensure_vnc_websockify(username: str, home: str) -> tuple[str | None, str]:
+    """websockify を解決する。見つからなければ専用 venv へ pip 導入する (プライマリユーザーで実行)。
+
+    戻り値は (websockify のパス, 失敗時の詳細メッセージ)。
+    ~/workspace は root 所有 (755) の環境があるため、プライマリユーザーでは
+    ~/workspace/cachyui-vnc を作成できない。そのため親ディレクトリは
+    バックエンド (root) で作り、所有者をプライマリユーザーにしてから
+    venv 作成・pip 導入をそのユーザーで実行する。
+    """
     found = _vnc_websockify_path(home)
     if found:
-        return found
-    venv_dir = str(Path(home) / "workspace" / "cachyui-vnc" / "venv")
+        return found, ""
+    try:
+        pw = pwd.getpwnam(username)
+    except KeyError:
+        return None, f"ユーザー {username} が見つかりません。"
+    base_dir = str(Path(home) / "workspace" / "cachyui-vnc")
+    r = await run_cmd(
+        f"{_sudo(f'mkdir -p {shlex.quote(base_dir)}')}"
+        f" && {_sudo(f'chown {pw.pw_uid}:{pw.pw_gid} {shlex.quote(base_dir)}')}",
+        timeout=30)
+    if r["returncode"] != 0:
+        detail = ((r["stderr"] or r["stdout"] or "").strip()[-500:])
+        return None, f"専用 venv の置き場 ({base_dir}) を作成できませんでした。{detail}"
+    venv_dir = f"{base_dir}/venv"
     pip_bin = f"{venv_dir}/bin/pip"
     cmd = (f"python3 -m venv {shlex.quote(venv_dir)} "
            f"&& {shlex.quote(pip_bin)} install --quiet websockify")
     r = await run_cmd(_as_user_cmd(username, cmd), timeout=900, extra_env={"HOME": home})
     if r["returncode"] != 0:
-        return None
-    return _vnc_websockify_path(home)
+        detail = ((r["stderr"] or r["stdout"] or "").strip()[-500:])
+        return None, f"専用 venv (~/workspace/cachyui-vnc/venv) への pip 導入に失敗しました。{detail}"
+    found = _vnc_websockify_path(home)
+    if not found:
+        return None, "専用 venv への pip 導入後に websockify が見つかりませんでした。"
+    return found, ""
 
 
 async def _install_vnc_screen_html() -> bool:
@@ -3805,10 +3828,10 @@ async def opencode_vnc_screen_setup():
                 detail = ((r["stderr"] or r["stdout"] or "").strip()[-500:])
                 return {"success": False,
                         "message": f"VNC用パッケージ (x11vnc) の導入に失敗しました。{detail}"}
-        websockify = await _ensure_vnc_websockify(username, home)
+        websockify, ws_detail = await _ensure_vnc_websockify(username, home)
         if not websockify or not re.fullmatch(r"/[A-Za-z0-9._/-]+", websockify):
             return {"success": False,
-                    "message": "websockify を導入できませんでした。専用 venv (~/workspace/cachyui-vnc/venv) への pip 導入に失敗しました。"}
+                    "message": f"websockify を導入できませんでした。{ws_detail}"}
         await run_cmd(_sudo(f"tailscale set --operator={shlex.quote(username)}"), timeout=30)
         # noVNC の Web ルートを用意する (既存が無ければ同梱の vmmanager/novnc を配置)
         if not await _ensure_vnc_novnc_web_root():

@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.4.9.0**
+現在のバージョン: **v.4.9.1**
+
+## v.4.9.1 の主な変更点
+
+- 「VNC同時表示」のセットアップで websockify の専用 venv ( `~/workspace/cachyui-vnc/venv` ) をプライマリユーザーで作成できない問題を修正しました。`~/workspace` が root 所有の環境ではユーザー側で親ディレクトリを作成できないため、親ディレクトリを root で作成して所有者をユーザーに切り替えてから venv・pip 導入を行うようにし、失敗時は原因の詳細を表示するようにしました。
 
 ## v.4.9.0 の主な変更点
 
