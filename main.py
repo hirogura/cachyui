@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.4.9.1")
+app = FastAPI(title="cachy-UI", version="v.4.9.2")
 
 
 @app.middleware("http")
@@ -3575,10 +3575,26 @@ def _vnc_websockify_path(home: str) -> str | None:
 
 
 def _vnc_x11vnc_unit(username: str, home: str) -> str:
-    """実画面 (:0) を localhost:5910 で配信する x11vnc の systemd ユニット (要バリデーション済み入力)。"""
-    wait_x = (f"while [ ! -S /tmp/.X11-unix/X0 ]; do sleep 2; done; sleep 2; "
-              f"exec /usr/bin/x11vnc -display :0 -localhost -forever -shared -nopw "
-              f"-rfbport {VNC_RFB_PORT} -quiet")
+    """実画面 (:0) を localhost:5910 で配信する x11vnc の systemd ユニット (要バリデーション済み入力)。
+
+    認証ファイル (MIT-MAGIC-COOKIE) の場所は環境で変わる (X11 は
+    ~/.Xauthority、KDE Wayland の XWayland は /run/user/<uid>/xauth_*) ため、
+    起動時に sh 側で読めるものを探して -auth で渡す。systemd は $VAR を
+    展開してしまうため、シェル側の変数は $$ と二重に書いてエスケープする。
+    """
+    x11vnc_cmd = (
+        "while [ ! -S /tmp/.X11-unix/X0 ]; do sleep 2; done; sleep 2; "
+        'AUTH=""; '
+        'for f in "$$HOME/.Xauthority" /run/user/"$$(id -u)"/xauth_*; do '
+        'if [ -r "$$f" ]; then AUTH="$$f"; break; fi; done; '
+        'if [ -n "$$AUTH" ]; then '
+        f'exec /usr/bin/x11vnc -display :0 -auth "$$AUTH" -localhost -forever '
+        f"-shared -nopw -rfbport {VNC_RFB_PORT} -quiet; "
+        "else "
+        f"exec /usr/bin/x11vnc -display :0 -localhost -forever -shared -nopw "
+        f"-rfbport {VNC_RFB_PORT} -quiet; "
+        "fi"
+    )
     lines = [
         "[Unit]",
         "Description=cachy-UI VNC同時表示用 x11vnc (実画面 :0 を localhost のみで配信)",
@@ -3589,9 +3605,8 @@ def _vnc_x11vnc_unit(username: str, home: str) -> str:
         f"User={username}",
         f"Environment=HOME={home}",
         "Environment=DISPLAY=:0",
-        f"Environment=XAUTHORITY={home}/.Xauthority",
-        "# X (:0) が上がるまで待ってから x11vnc を起動する",
-        f"ExecStart=/bin/sh -c '{wait_x}'",
+        "# X (:0) と認証ファイルが揃うのを待ってから x11vnc を起動する",
+        f"ExecStart=/bin/sh -c '{x11vnc_cmd}'",
         "Restart=always",
         "RestartSec=3",
         "",

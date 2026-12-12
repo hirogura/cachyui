@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.4.9.1**
+現在のバージョン: **v.4.9.2**
+
+## v.4.9.2 の主な変更点
+
+- 「VNC同時表示」の x11vnc で、認証ファイル (MIT-MAGIC-COOKIE) の場所を起動時に自動検出するようにしました。従来は `~/.Xauthority` 固定だったため、そのファイルが無い環境 (KDE Wayland の XWayland では `/run/user/<uid>/xauth_*` に配置) では x11vnc が起動できず、noVNC 側で「サーバへの接続に失敗しました」になっていました。なお Wayland セッションでは XWayland (rootless) の制限により x11vnc で実画面を取得できないため、実画面の配信には X11 セッションが必要です。
 
 ## v.4.9.1 の主な変更点
 
