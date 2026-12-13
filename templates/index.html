@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">cachy-UI<span class="logo-version">v.4.9.3</span></span>
+        <span class="logo-text">cachy-UI<span class="logo-version">v.5.0.0</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -892,6 +892,25 @@
         <div id="opencode-desktop-info" class="status-msg" style="margin-top:0.5rem;margin-bottom:0;word-break:break-all;font-size:0.8rem;"></div>
       </div>
 
+      <div class="stat-card" style="margin-bottom:1rem;">
+        <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;">
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span style="font-weight:600;">DeepAI Code</span>
+              <span id="deepai-code-badge"><span class="badge badge-other">確認中...</span></span>
+            </div>
+            <div class="muted" style="font-size:0.78rem;">AUR の <code>deepai-code-bin</code> (<a href="https://deepai.org" target="_blank" rel="noopener noreferrer">DeepAI Code</a> 公式デスクトップアプリ・プロプライエタリ) を paru でインストールし、このPCのデスクトップで開きます。OpenCode Desktop とは異なり Web UI は持たないため、Tailscale Serve での公開はしません。</div>
+            <div class="muted" style="font-size:0.78rem;">「開く」を押すと、ログイン中のデスクトップセッションで起動します。画面は実機、または「リモート操作」タブの SelfRDP で確認してください。ログイン中のデスクトップセッションがない場合は起動できません。</div>
+            <div class="muted" id="deepai-code-detail" style="font-size:0.78rem;"></div>
+          </div>
+        </div>
+        <div id="deepai-code-status" class="status-msg"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;flex-wrap:wrap;">
+          <button class="btn btn-secondary" id="btn-deepai-code-install" onclick="installDeepAICode()">DeepAI Codeをインストール</button>
+          <button class="btn btn-primary" id="btn-deepai-code-open" onclick="openDeepAICode()">開く</button>
+        </div>
+      </div>
+
       <h2>スピードテスト</h2>
       <div class="stat-card" style="margin-bottom:1rem;">
         <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;">
@@ -1063,6 +1082,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=70"></script>
+  <script src="/static/app.js?v=71"></script>
 </body>
 </html>

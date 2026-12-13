@@ -3575,6 +3575,7 @@ async function loadAppsPage() {
   await loadAppsStatus();
   await loadAppsShortcuts();
   await loadVentoyUI();
+  await loadDeepAICode();
   await loadSpeedtestStatus();
   await loadLidSwitch();
   await loadDblock();
@@ -4081,6 +4082,97 @@ async function showOpenCodePassword() {
                      '秘密情報です。画面から離れる際は「非表示」を押してください。');
   } catch (e) {
     showOpenCodeError(`パスワードの取得に失敗しました: ${e.message}`);
+  }
+}
+
+// --- デスクトップアプリ: DeepAI Code ---
+// OpenCode Desktop とは異なり Web UI / serve を持たない Electron デスクトップアプリ
+// (AUR deepai-code-bin: 公式 AppImage を展開するプロプライエタリパッケージ) のため、
+// 導入はターミナルで paru 経由で行い、起動はバックエンドがプライマリユーザーの
+// デスクトップセッション環境を引き継いでこのPCの画面で開く。Tailscale Serve 公開はなし。
+async function loadDeepAICode() {
+  const badgeEl = document.getElementById('deepai-code-badge');
+  const detailEl = document.getElementById('deepai-code-detail');
+  const openBtn = document.getElementById('btn-deepai-code-open');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  try {
+    const resp = await fetch('/api/deepai-code/status');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderDeepAICode(data);
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (detailEl) detailEl.textContent = `状態取得エラー: ${e.message}`;
+    if (openBtn) openBtn.disabled = true;
+  }
+}
+
+function renderDeepAICode(data) {
+  const badgeEl = document.getElementById('deepai-code-badge');
+  const detailEl = document.getElementById('deepai-code-detail');
+  const openBtn = document.getElementById('btn-deepai-code-open');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = data.installed
+    ? '<span class="badge badge-active">導入済み</span>'
+    : '<span class="badge badge-other">未導入</span>';
+  if (detailEl) {
+    if (!data.installed) {
+      detailEl.textContent = '「DeepAI Codeをインストール」を押すと、paru で AUR の deepai-code-bin を導入します。';
+    } else {
+      const parts = [];
+      if (data.version) parts.push(`deepai-code-bin ${data.version}`);
+      if (data.path) parts.push(data.path);
+      if (data.running) parts.push('起動中');
+      if (data.desktop_available === false) parts.push('デスクトップセッションがありません (「開く」を押しても起動できません)');
+      detailEl.textContent = parts.join(' / ');
+    }
+  }
+  if (openBtn) openBtn.disabled = !data.installed;
+}
+
+function showDeepAICodeStatus(msg, type) {
+  const statusEl = document.getElementById('deepai-code-status');
+  if (!statusEl) return;
+  statusEl.className = `status-msg show ${type}`;
+  statusEl.textContent = msg;
+}
+
+async function installDeepAICode() {
+  if (!confirm('DeepAI Codeをインストールしますか？\n\n'
+      + 'paru を導入し、AUR の deepai-code-bin をインストールします。\n'
+      + '公式サイトから大容量の AppImage をダウンロードするため、時間がかかる場合があります。\n'
+      + '処理はターミナルで実行されます。完了したら「アプリ/設定」タブに戻って「開く」を押してください。')) return;
+  showDeepAICodeStatus(
+    'ターミナルでインストールを開始します。進捗はターミナルで確認できます。完了後「アプリ/設定」タブに戻って「開く」を押してください。',
+    'info');
+  // fish 等でも動くよう bash -c に閉じ込める (Chrome / Edge 導入と同じ paru 方式)。
+  const installCmd = "bash -c 'sudo pacman -S --noconfirm --needed paru "
+    + "&& paru -S --noconfirm --needed deepai-code-bin "
+    + "&& echo \"DeepAI Code のインストールが完了しました\"'\n";
+  await sendToTerminal(
+    installCmd,
+    'DeepAI Code のインストールをターミナルで実行します。完了まで待ってください。'
+  );
+}
+
+async function openDeepAICode() {
+  const btn = document.getElementById('btn-deepai-code-open');
+  if (btn) btn.disabled = true;
+  showDeepAICodeStatus('DeepAI Code を起動しています...', 'info');
+  try {
+    const resp = await fetch('/api/deepai-code/open', { method: 'POST' });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (!data.success) throw new Error(data.message || '起動に失敗しました');
+    showDeepAICodeStatus(data.message || 'DeepAI Code を起動しました。', 'success');
+    showStatus(data.message || 'DeepAI Code を起動しました', 'success');
+  } catch (e) {
+    showDeepAICodeStatus(`起動に失敗しました: ${e.message}`, 'error');
+    showStatus(`DeepAI Code の起動に失敗しました: ${e.message}`, 'error');
+  } finally {
+    await loadDeepAICode();
   }
 }
 

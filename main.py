@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.4.9.3")
+app = FastAPI(title="cachy-UI", version="v.5.0.0")
 
 
 @app.middleware("http")
@@ -3527,6 +3527,166 @@ async def opencode_headless_script():
     except (OSError, KeyError) as e:
         return {"success": False, "message": f"設定スクリプトを配置できませんでした: {e}"}
     return {"success": True, "path": dest}
+
+
+# ============================================================
+# 7.x デスクトップアプリ: DeepAI Code (AUR: deepai-code-bin)
+# ============================================================
+# OpenCode Desktop とは異なり Web UI / serve モードを持たない Electron
+# デスクトップアプリのため、Tailscale Serve では公開せず、このPCの
+# デスクトップセッションで起動する。導入は AUR パッケージ
+# deepai-code-bin (paru 経由。公式 AppImage を展開し /opt/deepai-code
+# へ配置するプロプライエタリパッケージ) をターミナルで実行する。
+DEEPAI_CODE_PACKAGES = ("deepai-code-bin", "deepai-code")
+DEEPAI_CODE_LOG = "/tmp/cachyui-deepai-code.log"
+_DESKTOP_ENV_KEYS = (
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_DATA_DIRS",
+)
+
+
+def _deepai_code_binary() -> str | None:
+    """DeepAI Code の実行ファイルを解決する (AUR 配置先を優先)。"""
+    for candidate in ("/usr/bin/deepai-code", "/opt/deepai-code/deepai-code"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return shutil.which("deepai-code")
+
+
+def _detect_desktop_session(uid: int) -> dict[str, str] | None:
+    """指定 UID のデスクトップセッション環境を /proc から検出する。
+
+    cachy-UI (root) には DISPLAY 等が引き継がれないため、ログイン中の
+    ユーザープロセスの environ から引く (selfcode と同じ方式)。
+    複数の候補があれば、環境変数の揃ったものを優先する。
+    値は返却用ではなく起動コマンド組み立て専用とし、API では返さない。
+    """
+    best: dict[str, str] | None = None
+    best_score = -1
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return None
+    for pid in pids:
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != uid:
+                continue
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                entries = f.read().split(b"\0")
+        except OSError:
+            continue
+        env: dict[str, str] = {}
+        for entry in entries:
+            key, sep, value = entry.partition(b"=")
+            if sep:
+                env[key.decode("utf-8", errors="replace")] = \
+                    value.decode("utf-8", errors="replace")
+        if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+            continue
+        if not env.get("XDG_RUNTIME_DIR"):
+            continue
+        picked = {k: env[k] for k in _DESKTOP_ENV_KEYS
+                  if env.get(k) and "\n" not in env[k] and "\r" not in env[k]}
+        score = len(picked)
+        if score > best_score:
+            best, best_score = picked, score
+    return best
+
+
+async def _deepai_code_running() -> bool:
+    """DeepAI Code のメインプロセスが動いているか (pgrep -x で自己一致を避ける)。"""
+    r = await run_cmd("pgrep -x deepai-code >/dev/null 2>&1", timeout=5)
+    return r["returncode"] == 0
+
+
+@app.get("/api/deepai-code/status")
+async def deepai_code_status():
+    """DeepAI Code の導入状態・バージョン・起動可否を返す。"""
+    binary = _deepai_code_binary()
+    installed = binary is not None
+    version = ""
+    for package in DEEPAI_CODE_PACKAGES:
+        r = await run_cmd(f"pacman -Q {package} 2>/dev/null", timeout=10)
+        if r["returncode"] == 0:
+            installed = True
+            fields = r["stdout"].strip().split()
+            if len(fields) >= 2:
+                version = fields[1]
+            break
+    running = await _deepai_code_running() if installed else False
+
+    username, _home, _shell = get_primary_user()
+    desktop_available = False
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        uid = -1
+    if uid >= 1000:
+        desktop_available = _detect_desktop_session(uid) is not None
+    return {
+        "installed": installed,
+        "version": version,
+        "path": binary or "",
+        "running": running,
+        "desktop_available": desktop_available,
+    }
+
+
+@app.post("/api/deepai-code/open")
+async def deepai_code_open():
+    """DeepAI Code をプライマリユーザーのデスクトップセッションで起動する。"""
+    binary = _deepai_code_binary()
+    if not binary:
+        return {"success": False,
+                "message": "DeepAI Code はまだインストールされていません。"
+                           "「DeepAI Codeをインストール」を押してください。"}
+    username, home, _shell = get_primary_user()
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return {"success": False, "message": f"ユーザー {username} が見つかりません。"}
+    if username == "root" or uid < 1000:
+        return {"success": False,
+                "message": "ログインユーザーを特定できませんでした。"
+                           "root ではデスクトップアプリを起動しないため中止します。"}
+    session_env = _detect_desktop_session(uid)
+    if not session_env:
+        return {"success": False,
+                "message": "デスクトップセッションが見つかりませんでした。"
+                           "このPCにログイン中のデスクトップがないと起動できません。"
+                           "デスクトップにログインしてから再度お試しください。"}
+
+    env_assign = " ".join(
+        f"{key}={shlex.quote(value)}" for key, value in sorted(session_env.items())
+    )
+    inner = (
+        f"env HOME={shlex.quote(home)} {env_assign} "
+        f"nohup {shlex.quote(binary)} >>{shlex.quote(DEEPAI_CODE_LOG)} 2>&1 </dev/null &"
+    )
+    r = await run_cmd(_as_user_cmd(username, inner), timeout=10,
+                      extra_env={"HOME": home})
+    if r["returncode"] != 0:
+        detail = (r["stderr"] or r["stdout"] or "").strip()[-300:]
+        return {"success": False,
+                "message": f"DeepAI Code の起動に失敗しました: {detail}"}
+
+    # Electron のメインプロセスができるまで少し待つ (既に動いていれば即成功)。
+    for _ in range(10):
+        if await _deepai_code_running():
+            return {"success": True,
+                    "message": "DeepAI Code をこのPCのデスクトップで起動しました。"
+                               "画面は実機、または「リモート操作」タブの SelfRDP で確認できます。"}
+        await asyncio.sleep(0.5)
+
+    tail = ""
+    log_r = await run_cmd(f"tail -c 500 {shlex.quote(DEEPAI_CODE_LOG)} 2>/dev/null",
+                          timeout=5)
+    if log_r["returncode"] == 0:
+        tail = log_r["stdout"].strip()[-300:]
+    msg = "DeepAI Code の起動を確認できませんでした。ログを確認してください。"
+    if tail:
+        msg += f"\n{tail}"
+    return {"success": False, "message": msg}
 
 
 # ============================================================
