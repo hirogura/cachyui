@@ -3578,6 +3578,7 @@ async function loadAppsPage() {
   await loadKdeDesktopAnimation();
   await loadKdeScreenLock();
   await loadKdePowerSaving();
+  await loadKdeDesktopSession();
   await loadVentoyUI();
   await loadDeepAICode();
   await loadSpeedtestStatus();
@@ -4926,6 +4927,72 @@ async function enableKdePowerSavingDisable() {
     }
     renderKdePowerSaving(data);
     if (data.success) showStatus(data.message || '省電力機能を無効化しました', 'success');
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// --- 初期設定: デスクトップセッションを空のセッションで開始 (KDEシステム設定 > デスクトップセッション) ---
+async function loadKdeDesktopSession() {
+  const badgeEl = document.getElementById('kde-desktop-session-badge');
+  const detailEl = document.getElementById('kde-desktop-session-detail');
+  const statusEl = document.getElementById('kde-desktop-session-status');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  try {
+    const resp = await fetch('/api/apps/kde-desktop-session');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderKdeDesktopSession(data);
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `状態取得エラー: ${e.message}`;
+    }
+  }
+}
+
+function renderKdeDesktopSession(data) {
+  const badgeEl = document.getElementById('kde-desktop-session-badge');
+  const detailEl = document.getElementById('kde-desktop-session-detail');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = data.enabled
+    ? '<span class="badge badge-active">有効</span>'
+    : '<span class="badge badge-other">無効</span>';
+  if (detailEl) detailEl.textContent = data.detail || '';
+}
+
+async function enableKdeDesktopSession() {
+  const statusEl = document.getElementById('kde-desktop-session-status');
+  const btn = document.getElementById('btn-kde-desktop-session-enable');
+  if (!confirm('デスクトップセッションを空のセッションで開始にしますか？\n\n'
+      + '「確認を求める」のチェックを外し、「ログイン時」を「空のセッションで開始」に設定します。')) return;
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> 設定中...';
+  }
+  try {
+    const resp = await fetch('/api/apps/kde-desktop-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable: true }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || (data.success ? '設定しました。' : '設定に失敗しました。');
+    }
+    renderKdeDesktopSession(data);
+    if (data.success) showStatus(data.message || '設定しました', 'success');
   } catch (e) {
     if (statusEl) {
       statusEl.className = 'status-msg show error';

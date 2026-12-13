@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.5.0")
+app = FastAPI(title="cachy-UI", version="v.5.6.0")
 
 
 @app.middleware("http")
@@ -8004,6 +8004,92 @@ async def kde_power_saving_disable(req: Request):
     if restarted["returncode"] != 0:
         message += " powerdevil デーモンへの即時反映はできませんでした。再ログイン後に反映されます。"
     return {"success": True, "message": message, **_kde_power_saving_state()}
+
+
+# --- 初期設定: デスクトップセッションを空のセッションで開始 (KDEシステム設定 > デスクトップセッション) ---
+# 「確認を求める」= ~/.config/ksmserverrc [General] confirmLogout (外す = false)、
+# 「ログイン時」= 同 loginMode (空のセッションで開始 = emptySession)。
+KDE_SESSION_LOGIN_MODE_LABELS = {
+    "restorePreviousLogout": "前回のセッションを復元",
+    "restoreSavedSession": "保存したセッションを復元",
+    "emptySession": "空のセッションで開始",
+}
+
+
+def _kde_desktop_session_state(ksmserverrc_path: str | None = None) -> dict:
+    """現在のデスクトップセッション設定 (確認ダイアログとログイン時の復元方法) を返す。"""
+    if ksmserverrc_path is None:
+        _username, home, _shell = get_primary_user()
+        ksmserverrc_path = os.path.join(home, ".config", "ksmserverrc")
+    general = _parse_kconfig_sections(ksmserverrc_path).get(("General",), {})
+    confirm_raw = general.get("confirmlogout")
+    confirm = None if confirm_raw is None else confirm_raw.strip().lower() in ("true", "1", "on", "yes")
+    login_mode = general.get("loginmode", "")
+    enabled = confirm is False and login_mode == "emptySession"
+    if enabled:
+        detail = "「確認を求める」のチェックは外れ、「ログイン時」は「空のセッションで開始」です"
+    else:
+        confirm_label = "未設定" if confirm is None else ("付いている" if confirm else "外れている")
+        login_label = KDE_SESSION_LOGIN_MODE_LABELS.get(login_mode, login_mode or "未設定")
+        detail = f"確認を求める: {confirm_label} / ログイン時: {login_label}"
+    return {
+        "enabled": enabled,
+        "confirm_logout": confirm,
+        "login_mode": login_mode,
+        "detail": detail,
+        "ksmserverrc": ksmserverrc_path,
+    }
+
+
+async def _apply_empty_desktop_session(username: str, home: str) -> dict:
+    """ksmserverrc [General] confirmLogout=false / loginMode=emptySession を書き込む。"""
+    found = _find_kwriteconfig()
+    if not found:
+        return {"returncode": 1, "stdout": "",
+                "stderr": "kwriteconfig6 / kwriteconfig5 が見つかりません (KDE 環境ではありません)"}
+    kwrite, _prefix = found
+    ksmserverrc = os.path.join(home, ".config", "ksmserverrc")
+    arg_sets = [
+        ["--group", "General", "--key", "confirmLogout", "false"],
+        ["--group", "General", "--key", "loginMode", "emptySession"],
+    ]
+    for args in arg_sets:
+        cmd = (
+            f"env HOME={shlex.quote(home)} {shlex.quote(kwrite)}"
+            f" --file {shlex.quote(ksmserverrc)}"
+            f" {' '.join(shlex.quote(a) for a in args)}"
+        )
+        r = await run_cmd(_as_user_cmd(username, cmd), timeout=15)
+        if r["returncode"] != 0:
+            return r
+    return {"returncode": 0, "stdout": "", "stderr": ""}
+
+
+@app.get("/api/apps/kde-desktop-session")
+async def kde_desktop_session_status():
+    """現在のデスクトップセッション設定を返す。"""
+    return await asyncio.to_thread(_kde_desktop_session_state)
+
+
+@app.post("/api/apps/kde-desktop-session")
+async def kde_desktop_session_empty(req: Request):
+    """確認ダイアログを外し、ログイン時を空のセッションで開始にする。"""
+    data = await _get_json(req)
+    if not _as_bool(data.get("enable", True)):
+        return {"success": False,
+                "message": "この項目は「デスクトップセッションを空のセッションで開始」有効化のみ対応しています。"
+                           "設定を戻す場合はPC上のKDEシステム設定で変更してください。",
+                **_kde_desktop_session_state()}
+    username, home, _shell = get_primary_user()
+    r = await _apply_empty_desktop_session(username, home)
+    if r["returncode"] != 0:
+        err = (r["stderr"] or r["stdout"]).strip()[:500]
+        return {"success": False, "message": f"設定の書き込みに失敗しました: {err}",
+                **_kde_desktop_session_state()}
+    message = ("デスクトップセッションを空のセッションで開始する設定にしました"
+               " (「確認を求める」のチェックを外し、「ログイン時」を「空のセッションで開始」に設定しました)。"
+               "ログイン時の動作は次回のログインから反映されます。")
+    return {"success": True, "message": message, **_kde_desktop_session_state()}
 
 
 # 9. cachy-UI Fleet Management (Tailnet-wide bulk management)
