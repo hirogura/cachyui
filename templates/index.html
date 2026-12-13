@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">cachy-UI<span class="logo-version">v.5.3.0</span></span>
+        <span class="logo-text">cachy-UI<span class="logo-version">v.5.4.0</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -878,6 +878,20 @@
         <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
           <button class="btn btn-primary" id="btn-kde-animation-apply" onclick="applyKdeDesktopAnimation()">適用</button>
         </div>
+        <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;border-top:1px solid var(--border);margin-top:0.75rem;">
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span style="font-weight:600;">スクリーンロックを無効化する</span>
+              <span id="kde-screen-lock-badge"><span class="badge badge-other">確認中...</span></span>
+            </div>
+            <div class="muted" style="font-size:0.78rem;">KDEシステム設定 &gt; スクリーンロック の「画面を自動的にロックする」を「しない」にします (~/.config/kscreenlockerrc の [Daemon] Autolock を false に設定します)。「有効」を押すと設定します。個別に設定したい場合は、PC上でKDEシステム設定を直接変更してください。</div>
+            <div class="muted" id="kde-screen-lock-detail" style="font-size:0.78rem;"></div>
+          </div>
+        </div>
+        <div id="kde-screen-lock-status" class="status-msg"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-primary" id="btn-kde-screen-lock-enable" onclick="enableKdeScreenLockDisable()">有効</button>
+        </div>
       </div>
 
       <h2>Webアプリ</h2>
@@ -1115,6 +1129,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=75"></script>
+  <script src="/static/app.js?v=76"></script>
 </body>
 </html>

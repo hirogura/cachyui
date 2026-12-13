@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.3.0")
+app = FastAPI(title="cachy-UI", version="v.5.4.0")
 
 
 @app.middleware("http")
@@ -7639,12 +7639,12 @@ _KDE_BING_WALLPAPER_SCRIPT = (
 )
 
 
-def _parse_appletsrc_sections(appletsrc_path: str) -> dict[tuple, dict[str, str]]:
-    """appletsrc を {セクションのグループ列: {キー(小文字): 値}} として読む。"""
+def _parse_kconfig_sections(config_path: str) -> dict[tuple, dict[str, str]]:
+    """KConfigファイル (appletsrc 等) を {セクションのグループ列: {キー(小文字): 値}} として読む。"""
     sections: dict[tuple, dict[str, str]] = {}
     current: tuple | None = None
     try:
-        with open(appletsrc_path, encoding="utf-8", errors="replace") as f:
+        with open(config_path, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
     except OSError:
         return sections
@@ -7666,7 +7666,7 @@ def _kde_wallpaper_state(appletsrc_path: str | None = None) -> dict:
     if appletsrc_path is None:
         _username, home, _shell = get_primary_user()
         appletsrc_path = os.path.join(home, ".config", "plasma-org.kde.plasma.desktop-appletsrc")
-    sections = _parse_appletsrc_sections(appletsrc_path)
+    sections = _parse_kconfig_sections(appletsrc_path)
     containments: list[dict] = []
     for section, values in sections.items():
         if len(section) != 2 or section[0] != "Containments":
@@ -7795,6 +7795,80 @@ async def kde_bing_wallpaper_enable(req: Request):
     if fallback_used:
         message += " 反映には plasmashell の再起動 (または再ログイン) が必要な場合があります。"
     return {"success": True, "message": message, **state}
+
+
+# --- 初期設定: スクリーンロックを無効化する (KDEシステム設定 > スクリーンロック) ---
+# 「画面を自動的にロックする」= ~/.config/kscreenlockerrc [Daemon] Autolock (既定 true)。
+# 「しない」は Autolock=false。
+def _kde_screen_lock_state(kscreenlockerrc_path: str | None = None) -> dict:
+    """現在のスクリーンロック (自動ロック) 設定を返す。"""
+    if kscreenlockerrc_path is None:
+        _username, home, _shell = get_primary_user()
+        kscreenlockerrc_path = os.path.join(home, ".config", "kscreenlockerrc")
+    daemon = _parse_kconfig_sections(kscreenlockerrc_path).get(("Daemon",), {})
+    autolock_raw = daemon.get("autolock")
+    if autolock_raw is None:
+        autolock = True  # 未設定時は既定どおり自動ロック有効
+    else:
+        autolock = autolock_raw.strip().lower() in ("true", "1", "on", "yes")
+    disabled = not autolock
+    if disabled:
+        detail = "「画面を自動的にロックする」は「しない」です"
+    elif autolock_raw is None:
+        detail = "「画面を自動的にロックする」が有効です (未設定のため既定で有効)"
+    else:
+        detail = "「画面を自動的にロックする」が有効です"
+    return {
+        "enabled": disabled,
+        "autolock": autolock,
+        "autolock_set": autolock_raw is not None,
+        "detail": detail,
+        "kscreenlockerrc": kscreenlockerrc_path,
+    }
+
+
+async def _disable_screen_autolock(username: str, home: str) -> dict:
+    """kscreenlockerrc [Daemon] Autolock=false をプライマリユーザーとして書き込む。"""
+    found = _find_kwriteconfig()
+    if not found:
+        return {"returncode": 1, "stdout": "",
+                "stderr": "kwriteconfig6 / kwriteconfig5 が見つかりません (KDE 環境ではありません)"}
+    kwrite, _prefix = found
+    kscreenlockerrc = os.path.join(home, ".config", "kscreenlockerrc")
+    cmd = (
+        f"env HOME={shlex.quote(home)} {shlex.quote(kwrite)}"
+        f" --file {shlex.quote(kscreenlockerrc)} --group Daemon --key Autolock false"
+    )
+    return await run_cmd(_as_user_cmd(username, cmd), timeout=15)
+
+
+@app.get("/api/apps/kde-screen-lock")
+async def kde_screen_lock_status():
+    """現在のスクリーンロック (自動ロック) 設定を返す。"""
+    return await asyncio.to_thread(_kde_screen_lock_state)
+
+
+@app.post("/api/apps/kde-screen-lock")
+async def kde_screen_lock_disable(req: Request):
+    """「画面を自動的にロックする」を「しない」(Autolock=false) に設定する。"""
+    data = await _get_json(req)
+    if not _as_bool(data.get("enable", True)):
+        return {"success": False,
+                "message": "この項目は「スクリーンロックを無効化する」有効化のみ対応しています。"
+                           "自動ロックを戻す場合はPC上のKDEシステム設定で変更してください。",
+                **_kde_screen_lock_state()}
+    username, home, _shell = get_primary_user()
+    r = await _disable_screen_autolock(username, home)
+    if r["returncode"] != 0:
+        err = (r["stderr"] or r["stdout"]).strip()[:500]
+        return {"success": False, "message": f"設定の書き込みに失敗しました: {err}",
+                **_kde_screen_lock_state()}
+    reconfig = await _reconfigure_kwin()
+    message = ("スクリーンロックを無効化しました"
+               " (「画面を自動的にロックする」を「しない」に設定しました)。")
+    if reconfig["returncode"] != 0:
+        message += " KWin への即時反映はできませんでした。再ログイン後に反映されます。"
+    return {"success": True, "message": message, **_kde_screen_lock_state()}
 
 
 # 9. cachy-UI Fleet Management (Tailnet-wide bulk management)

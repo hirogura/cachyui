@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.5.3.0**
+現在のバージョン: **v.5.4.0**
+
+## v.5.4.0 の主な変更点
+
+- 「初期設定」カードの「デスクトップアニメーションを一括無効化する」の下に「スクリーンロックを無効化する」項目を追加しました。「有効」を押すと、KDEシステム設定 > スクリーンロック の「画面を自動的にロックする」を「しない」に設定します (`~/.config/kscreenlockerrc` の `[Daemon] Autolock` を `false` に書き換え、KWin に再設定を通知)。現在の設定はバッジと詳細で確認できます。
 
 ## v.5.3.0 の主な変更点
 
@@ -178,7 +182,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 - **デスクトップショートカット**: Chrome / Edge / Thunderbird / LibreOffice (Calc・Writer・Impress) / VLC / Dolphin / KDEシステム設定 / Konsole / KWrite / システムモニタ / アップデート (`pacman -Syu`) のショートカットをチェック式でデスクトップに作成します。
 - **Ventoy-UI**: 同梱ソース (`ventoyui/`) を `~/workspace/ventoyui/ventoyui-main` に配置し、systemd サービス (`ventoy-ui`) として登録・起動します。Tailscale Serve 経由 (HTTPS:3363) で利用でき、アプリは別タブで開きます。旧 `/opt/ventoy-ui` もインストール済みとして扱います。
 - **DeepAI Code**: AUR `deepai-code-bin` (公式 AppImage を展開し `/opt/deepai-code` へ配置するプロプライエタリパッケージ) を `paru` で導入します。「開く」はこのPCのデスクトップセッションで起動するため、画面は実機または SelfRDP で確認します (Web 公開・Tailscale Serve は行いません)。
-- **初期設定**: 「壁紙をBingにする」項目と「デスクトップアニメーションを一括無効化する」項目を用意します。壁紙は「有効」を押すと「壁紙のタイプ」を「今日の写真」、`プロバイダ` を「Bing」に設定し (plasmashell のスクリプトAPI経由、届かない環境では `plasma-org.kde.plasma.desktop-appletsrc` を直接書き換え)、アニメーションは「適用」を押すとすべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにします (`~/.config/kwinrc` の `[Plugins]` を `kwriteconfig6` で書き換え、KWin に再設定を通知)。個別の設定はPC上でKDEシステム設定を直接変更します。
+- **初期設定**: 「壁紙をBingにする」項目、「デスクトップアニメーションを一括無効化する」項目、「スクリーンロックを無効化する」項目を用意します。壁紙は「有効」を押すと「壁紙のタイプ」を「今日の写真」、`プロバイダ` を「Bing」に設定し (plasmashell のスクリプトAPI経由、届かない環境では `plasma-org.kde.plasma.desktop-appletsrc` を直接書き換え)、アニメーションは「適用」を押すとすべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにします (`~/.config/kwinrc` の `[Plugins]` を `kwriteconfig6` で書き換え、KWin に再設定を通知)。スクリーンロックは「有効」を押すと「画面を自動的にロックする」を「しない」に設定します (`~/.config/kscreenlockerrc` の `[Daemon] Autolock` を `false` に書き換え)。個別の設定はPC上でKDEシステム設定を直接変更します。
 - **その他の設定**: ノートPCで画面を閉じてもスリープしない設定 (systemd-logind の蓋閉じ動作を `ignore` に変更) と、pacman のロックファイル (`/var/lib/pacman/db.lck`) の削除を切り替えられます。
 - **旧 simdjson への切り戻し**: `cachyupdate` で simdjson が 2:5.2.0 に更新されると `libsimdjson.so.36` が消え、旧 SONAME にリンクされた nodejs が起動不可になるため、キャッシュ済みの更新直前バージョンへ自動で戻し、`selfcode` / `easy-lxd` サービスを再起動します。
 
