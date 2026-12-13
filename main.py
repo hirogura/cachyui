@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.7.1")
+app = FastAPI(title="cachy-UI", version="v.5.7.2")
 
 
 @app.middleware("http")
@@ -7498,6 +7498,8 @@ def _kde_animation_state(kwinrc_path: str | None = None) -> dict:
         "groups": groups,
         "checkboxes": checkboxes,
         "all_disabled": all_disabled,
+        # バッジ表示用: 他の初期設定項目と揃え、「一括無効化」が適用済みなら「有効」とする
+        "enabled": all_disabled,
         "kwinrc_exists": os.path.exists(kwinrc_path),
         "kwinrc": kwinrc_path,
         "detail": (

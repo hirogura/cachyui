@@ -5096,9 +5096,12 @@ function renderKdeDesktopAnimation(data) {
   const badgeEl = document.getElementById('kde-animation-badge');
   const detailEl = document.getElementById('kde-animation-detail');
   if (!badgeEl) return;
-  badgeEl.innerHTML = data.all_disabled
-    ? '<span class="badge badge-other">無効</span>'
-    : '<span class="badge badge-active">有効</span>';
+  // 他の初期設定項目と揃え、「一括無効化」が適用済みなら「有効」と表示する
+  // (enabled 未対応のサーバーが返した場合は all_disabled から判定する)
+  const enabled = data.enabled ?? data.all_disabled;
+  badgeEl.innerHTML = enabled
+    ? '<span class="badge badge-active">有効</span>'
+    : '<span class="badge badge-other">無効</span>';
   if (detailEl) detailEl.textContent = data.detail || '';
 }
 
