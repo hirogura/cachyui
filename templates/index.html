@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">cachy-UI<span class="logo-version">v.5.2.0</span></span>
+        <span class="logo-text">cachy-UI<span class="logo-version">v.5.3.0</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -853,6 +853,20 @@
         <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;">
           <div style="flex:1;">
             <div style="display:flex;align-items:center;gap:0.5rem;">
+              <span style="font-weight:600;">壁紙をBingにする</span>
+              <span id="kde-bing-wallpaper-badge"><span class="badge badge-other">確認中...</span></span>
+            </div>
+            <div class="muted" style="font-size:0.78rem;">KDEシステム設定 &gt; 壁紙 の「壁紙のタイプ」を「今日の写真」、「プロバイダ」を「Bing」にします。「有効」を押すと設定します。個別に設定したい場合は、PC上でKDEシステム設定を直接変更してください。</div>
+            <div class="muted" id="kde-bing-wallpaper-detail" style="font-size:0.78rem;"></div>
+          </div>
+        </div>
+        <div id="kde-bing-wallpaper-status" class="status-msg"></div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
+          <button class="btn btn-primary" id="btn-kde-bing-wallpaper-enable" onclick="enableKdeBingWallpaper()">有効</button>
+        </div>
+        <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;border-top:1px solid var(--border);margin-top:0.75rem;">
+          <div style="flex:1;">
+            <div style="display:flex;align-items:center;gap:0.5rem;">
               <span style="font-weight:600;">デスクトップアニメーションを一括無効化する</span>
               <span id="kde-animation-badge"><span class="badge badge-other">確認中...</span></span>
             </div>
@@ -1101,6 +1115,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=74"></script>
+  <script src="/static/app.js?v=75"></script>
 </body>
 </html>

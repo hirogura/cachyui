@@ -3574,6 +3574,7 @@ const APPS_INSTALL_DEFS = [
 async function loadAppsPage() {
   await loadAppsStatus();
   await loadAppsShortcuts();
+  await loadKdeBingWallpaper();
   await loadKdeDesktopAnimation();
   await loadVentoyUI();
   await loadDeepAICode();
@@ -4732,6 +4733,72 @@ async function createSelectedShortcuts() {
     btn.disabled = false;
     statusEl.className = 'status-msg show error';
     statusEl.textContent = `エラー: ${e.message}`;
+  }
+}
+
+// --- 初期設定: 壁紙をBingにする (KDEシステム設定 > 壁紙) ---
+async function loadKdeBingWallpaper() {
+  const badgeEl = document.getElementById('kde-bing-wallpaper-badge');
+  const detailEl = document.getElementById('kde-bing-wallpaper-detail');
+  const statusEl = document.getElementById('kde-bing-wallpaper-status');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  try {
+    const resp = await fetch('/api/apps/kde-bing-wallpaper');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderKdeBingWallpaper(data);
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `状態取得エラー: ${e.message}`;
+    }
+  }
+}
+
+function renderKdeBingWallpaper(data) {
+  const badgeEl = document.getElementById('kde-bing-wallpaper-badge');
+  const detailEl = document.getElementById('kde-bing-wallpaper-detail');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = data.enabled
+    ? '<span class="badge badge-active">有効</span>'
+    : '<span class="badge badge-other">無効</span>';
+  if (detailEl) detailEl.textContent = data.detail || '';
+}
+
+async function enableKdeBingWallpaper() {
+  const statusEl = document.getElementById('kde-bing-wallpaper-status');
+  const btn = document.getElementById('btn-kde-bing-wallpaper-enable');
+  if (!confirm('壁紙をBingにしますか？\n\n'
+      + '壁紙のタイプを「今日の写真」、プロバイダを「Bing」に設定します。')) return;
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> 設定中...';
+  }
+  try {
+    const resp = await fetch('/api/apps/kde-bing-wallpaper', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable: true }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || (data.success ? '壁紙をBingにしました。' : '設定に失敗しました。');
+    }
+    renderKdeBingWallpaper(data);
+    if (data.success) showStatus(data.message || '壁紙をBingにしました', 'success');
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 

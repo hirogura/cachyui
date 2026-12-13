@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.2.0")
+app = FastAPI(title="cachy-UI", version="v.5.3.0")
 
 
 @app.middleware("http")
@@ -7613,6 +7613,188 @@ async def kde_desktop_animation_set(req: Request):
     if reconfig["returncode"] != 0:
         message += " KWin への即時反映はできませんでした。再ログイン後に反映されます。"
     return {"success": True, "message": message, **_kde_animation_state()}
+
+
+# --- 初期設定: 壁紙をBingにする (KDEシステム設定 > 壁紙) ---
+# 壁紙のタイプ「今日の写真」はプラグイン org.kde.potd、プロバイダ「Bing」は Provider=bing。
+# 設定先は ~/.config/plasma-org.kde.plasma.desktop-appletsrc のデスクトップ用
+# コンテインメント (plugin=org.kde.plasma.folder) の wallpaperplugin と
+# [Wallpaper][org.kde.potd][General] の Provider。
+BING_WALLPAPER_PLUGIN = "org.kde.potd"
+BING_WALLPAPER_PROVIDER = "bing"
+_KDE_WALLPAPER_PLUGIN_LABELS = {
+    "org.kde.image": "画像",
+    "org.kde.potd": "今日の写真",
+    "org.kde.slideshow": "スライドショー",
+    "org.kde.color": "単色",
+}
+# plasmashell のスクリプトAPI (plasma-apply-wallpaperimage と同じ方式) で全デスクトップに適用する
+_KDE_BING_WALLPAPER_SCRIPT = (
+    "for (var key in desktops()) {"
+    "var d = desktops()[key];"
+    "d.wallpaperPlugin = 'org.kde.potd';"
+    "d.currentConfigGroup = ['Wallpaper', 'org.kde.potd', 'General'];"
+    "d.writeConfig('Provider', 'bing');"
+    "}"
+)
+
+
+def _parse_appletsrc_sections(appletsrc_path: str) -> dict[tuple, dict[str, str]]:
+    """appletsrc を {セクションのグループ列: {キー(小文字): 値}} として読む。"""
+    sections: dict[tuple, dict[str, str]] = {}
+    current: tuple | None = None
+    try:
+        with open(appletsrc_path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return sections
+    for raw in lines:
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = tuple(line[1:-1].split("]["))
+            sections.setdefault(current, {})
+            continue
+        if current is None or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        sections[current][key.strip().lower()] = value.strip()
+    return sections
+
+
+def _kde_wallpaper_state(appletsrc_path: str | None = None) -> dict:
+    """現在のデスクトップ壁紙設定 (タイプとプロバイダ) を返す。"""
+    if appletsrc_path is None:
+        _username, home, _shell = get_primary_user()
+        appletsrc_path = os.path.join(home, ".config", "plasma-org.kde.plasma.desktop-appletsrc")
+    sections = _parse_appletsrc_sections(appletsrc_path)
+    containments: list[dict] = []
+    for section, values in sections.items():
+        if len(section) != 2 or section[0] != "Containments":
+            continue
+        if values.get("plugin") != "org.kde.plasma.folder":
+            continue
+        general = sections.get(
+            ("Containments", section[1], "Wallpaper", BING_WALLPAPER_PLUGIN, "General"), {})
+        containments.append({
+            "id": section[1],
+            "wallpaper_plugin": values.get("wallpaperplugin", ""),
+            "provider": general.get("provider", ""),
+        })
+    containments.sort(key=lambda c: c["id"])
+    enabled = bool(containments) and all(
+        c["wallpaper_plugin"] == BING_WALLPAPER_PLUGIN
+        and c["provider"].lower() == BING_WALLPAPER_PROVIDER
+        for c in containments
+    )
+    if not containments:
+        detail = "デスクトップの壁紙設定が見つかりませんでした"
+    elif enabled:
+        detail = "壁紙のタイプは「今日の写真」、プロバイダは「Bing」です"
+    else:
+        first = containments[0]
+        plugin_label = _KDE_WALLPAPER_PLUGIN_LABELS.get(
+            first["wallpaper_plugin"], first["wallpaper_plugin"] or "未設定")
+        provider = first["provider"] or (
+            "未設定 (既定: apod)" if first["wallpaper_plugin"] == BING_WALLPAPER_PLUGIN else "なし")
+        detail = f"現在の壁紙タイプ: {plugin_label} / プロバイダ: {provider}"
+    return {
+        "enabled": enabled,
+        "containments": containments,
+        "detail": detail,
+        "appletsrc": appletsrc_path,
+    }
+
+
+async def _apply_bing_wallpaper_via_dbus(username: str, home: str) -> dict:
+    """plasmashell のスクリプトAPI経由で壁紙をBingにする (即時反映・永続化される)。"""
+    qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
+    if not qdbus:
+        return {"returncode": 1, "stdout": "", "stderr": "qdbus6 / qdbus が見つかりません"}
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return {"returncode": 1, "stdout": "", "stderr": f"user not found: {username}"}
+    runtime = f"/run/user/{uid}"
+    env_prefix = (
+        f"env HOME={shlex.quote(home)} XDG_RUNTIME_DIR={shlex.quote(runtime)} "
+        f"DBUS_SESSION_BUS_ADDRESS={shlex.quote('unix:path=' + runtime + '/bus')} "
+    )
+    cmd = (
+        f"{env_prefix}{shlex.quote(qdbus)} org.kde.plasmashell /PlasmaShell"
+        f" org.kde.PlasmaShell.evaluateScript {shlex.quote(_KDE_BING_WALLPAPER_SCRIPT)}"
+    )
+    return await run_cmd(_as_user_cmd(username, cmd), timeout=20)
+
+
+async def _apply_bing_wallpaper_via_kwriteconfig(username: str, home: str) -> dict:
+    """plasmashell に届かない場合のフォールバック: appletsrc を直接書き換える。"""
+    found = _find_kwriteconfig()
+    if not found:
+        return {"returncode": 1, "stdout": "",
+                "stderr": "kwriteconfig6 / kwriteconfig5 が見つかりません (KDE 環境ではありません)"}
+    kwrite, _prefix = found
+    appletsrc = os.path.join(home, ".config", "plasma-org.kde.plasma.desktop-appletsrc")
+    ids = [c["id"] for c in _kde_wallpaper_state(appletsrc)["containments"]]
+    if not ids:
+        return {"returncode": 1, "stdout": "",
+                "stderr": "デスクトップ用コンテインメントが見つかりませんでした"}
+    for cid in ids:
+        arg_sets = [
+            ["--group", "Containments", "--group", cid,
+             "--key", "wallpaperplugin", BING_WALLPAPER_PLUGIN],
+            ["--group", "Containments", "--group", cid,
+             "--group", "Wallpaper", "--group", BING_WALLPAPER_PLUGIN, "--group", "General",
+             "--key", "Provider", BING_WALLPAPER_PROVIDER],
+        ]
+        for args in arg_sets:
+            cmd = (
+                f"env HOME={shlex.quote(home)} {shlex.quote(kwrite)}"
+                f" --file {shlex.quote(appletsrc)}"
+                f" {' '.join(shlex.quote(a) for a in args)}"
+            )
+            r = await run_cmd(_as_user_cmd(username, cmd), timeout=15)
+            if r["returncode"] != 0:
+                return r
+    return {"returncode": 0, "stdout": "", "stderr": ""}
+
+
+@app.get("/api/apps/kde-bing-wallpaper")
+async def kde_bing_wallpaper_status():
+    """現在のデスクトップ壁紙設定を返す。"""
+    return await asyncio.to_thread(_kde_wallpaper_state)
+
+
+@app.post("/api/apps/kde-bing-wallpaper")
+async def kde_bing_wallpaper_enable(req: Request):
+    """壁紙のタイプを「今日の写真」、プロバイダを「Bing」にする。"""
+    data = await _get_json(req)
+    if not _as_bool(data.get("enable", True)):
+        return {"success": False,
+                "message": "この項目は「壁紙をBingにする」有効化のみ対応しています。"
+                           "壁紙を戻す場合はPC上のKDEシステム設定で変更してください。",
+                **_kde_wallpaper_state()}
+    username, home, _shell = get_primary_user()
+    fallback_used = False
+    r = await _apply_bing_wallpaper_via_dbus(username, home)
+    state = _kde_wallpaper_state()
+    if r["returncode"] != 0 or not state["enabled"]:
+        # plasmashell がいない/応答しない環境では設定ファイルを直接書き換える (次回ログイン時に反映)
+        fallback_used = True
+        r2 = await _apply_bing_wallpaper_via_kwriteconfig(username, home)
+        if r2["returncode"] != 0:
+            err = (r2["stderr"] or r2["stdout"] or r["stderr"] or "").strip()[:500]
+            return {"success": False, "message": f"壁紙の設定に失敗しました: {err}",
+                    **_kde_wallpaper_state()}
+        state = _kde_wallpaper_state()
+        if not state["enabled"]:
+            return {"success": False,
+                    "message": "壁紙をBingに設定できませんでした (書き込み後も状態が「今日の写真」/「Bing」になっていません)。"
+                               "KDEシステム設定で確認してください。",
+                    **state}
+    message = "壁紙をBingにしました (壁紙のタイプ: 「今日の写真」、プロバイダ: 「Bing」)。"
+    if fallback_used:
+        message += " 反映には plasmashell の再起動 (または再ログイン) が必要な場合があります。"
+    return {"success": True, "message": message, **state}
 
 
 # 9. cachy-UI Fleet Management (Tailnet-wide bulk management)
