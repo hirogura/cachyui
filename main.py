@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.1.1")
+app = FastAPI(title="cachy-UI", version="v.5.2.0")
 
 
 @app.middleware("http")
@@ -3377,6 +3377,8 @@ async def speedtest_run():
 # どちらもユーザーの設定 (~/.config/opencode) を参照するため、プライマリ
 # ユーザーとして実行する。秘密情報なのでログには出さず、UI にだけ返す。
 OPENCODE_DESKTOP_SERVE_PORT = 3379
+OPENCODE_DESKTOP_LOCAL_PORT = 49374
+_OPENCODE_DESKTOP_LOCK = asyncio.Lock()
 
 
 @app.get("/api/opencode-desktop/user")
@@ -3425,6 +3427,125 @@ def _opencode_bin() -> str:
     return "opencode"
 
 
+def _opencode_desktop_installed() -> bool:
+    """OpenCode サービスが導入済みか (service.json と実行ファイルの有無で判定する)。"""
+    _username, home, _shell = get_primary_user()
+    if not os.path.isfile(os.path.join(home, ".config", "opencode", "service.json")):
+        return False
+    return os.access("/usr/bin/opencode", os.X_OK) or shutil.which("opencode") is not None
+
+
+def _opencode_desktop_healthy_sync(timeout: float = 2.0) -> bool:
+    """127.0.0.1:49374 が HTTP 応答を返すか (401 等のエラー応答も生存扱い)。"""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{OPENCODE_DESKTOP_LOCAL_PORT}/api/info", method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp.read(1)
+        return True
+    except urllib.error.HTTPError:
+        return True
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+async def _opencode_desktop_healthy() -> bool:
+    return await asyncio.to_thread(_opencode_desktop_healthy_sync)
+
+
+async def _opencode_desktop_wait_healthy(seconds: int = 25) -> bool:
+    for _ in range(seconds):
+        if await _opencode_desktop_healthy():
+            return True
+        await asyncio.sleep(1)
+    return await _opencode_desktop_healthy()
+
+
+async def _opencode_desktop_restart_service() -> dict:
+    """OpenCode サービスを再起動する (プライマリユーザーとして CLI 経由)。"""
+    username, home, _shell = get_primary_user()
+    opencode = _opencode_bin()
+    r = await run_cmd(_as_user_cmd(username, f"{opencode} service restart"),
+                      timeout=60, extra_env={"HOME": home})
+    output = (r["stdout"] or r["stderr"] or "").strip()[-500:]
+    if r["returncode"] != 0:
+        return {"success": False, "message": output or "OpenCodeサービスの再起動に失敗しました。", "output": output}
+    return {"success": True, "message": "OpenCodeサービスを再起動しました。", "output": output}
+
+
+async def _opencode_desktop_kill_wedged_holder() -> bool:
+    """49374 を握っていて HTTP 応答しない opencode プロセスを終了する (あったか)。"""
+    r = await run_cmd(
+        f"ss -ltnp 'sport = :{OPENCODE_DESKTOP_LOCAL_PORT}' 2>/dev/null", timeout=10)
+    killed = False
+    for pid in sorted(set(re.findall(r"pid=(\d+)", r["stdout"] or ""))):
+        cmd_r = await run_cmd(f"xargs -0 -a /proc/{pid}/cmdline echo 2>/dev/null", timeout=5)
+        cmd = cmd_r["stdout"] or ""
+        if "opencode" in cmd and "serve" in cmd:
+            await run_cmd(
+                f"kill -TERM {pid} 2>/dev/null; sleep 3; "
+                f"kill -0 {pid} 2>/dev/null && kill -KILL {pid} 2>/dev/null; true",
+                timeout=15)
+            killed = True
+    return killed
+
+
+async def _ensure_opencode_desktop_healthy_locked() -> bool:
+    """生存確認し、応答しなければ自動再起動して回復させる (呼び出し側でロック取得済み前提)。"""
+    if await _opencode_desktop_healthy():
+        return True
+    if not _opencode_desktop_installed():
+        return False
+    res = await _opencode_desktop_restart_service()
+    if res.get("success") and await _opencode_desktop_wait_healthy(25):
+        return True
+    if await _opencode_desktop_kill_wedged_holder():
+        res = await _opencode_desktop_restart_service()
+        if res.get("success") and await _opencode_desktop_wait_healthy(25):
+            return True
+    return await _opencode_desktop_healthy()
+
+
+async def _ensure_opencode_desktop_ready() -> bool:
+    """健全化を直列に行う (「開く」/ペア発行/ウォッチドッグから呼ぶ)。"""
+    async with _OPENCODE_DESKTOP_LOCK:
+        return await _ensure_opencode_desktop_healthy_locked()
+
+
+async def _opencode_desktop_watchdog_once() -> None:
+    """導入済みで応答しない場合だけ自動再起動する (起動時・定期確認用)。"""
+    if not _opencode_desktop_installed():
+        return
+    if await _opencode_desktop_healthy():
+        return
+    logging.info("OpenCode Desktop (49374) が応答しないため自動再起動します")
+    await _ensure_opencode_desktop_ready()
+
+
+async def _opencode_desktop_watchdog_loop() -> None:
+    """cachy-UI 起動時と定期的に OpenCode サービスの生存確認を行う。
+
+    opencode serve --service は cachy-UI 経由で起動され cachyui.service の
+    cgroup に属するため、cachy-UI の再起動 (KillMode=control-group) で一緒に
+    終了してしまう。起動直後と定期的に健全性を確認し、自動で再起動させることで
+    「再起動」ボタンを押さずに回復する (antiX-UI の runit ウォッチドッグに相当)。
+    """
+    await asyncio.sleep(5)
+    while True:
+        try:
+            await _opencode_desktop_watchdog_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logging.warning("OpenCode Desktop watchdog error: %s", e)
+        await asyncio.sleep(60)
+
+
+@app.on_event("startup")
+async def _start_opencode_desktop_watchdog():
+    asyncio.create_task(_opencode_desktop_watchdog_loop())
+
+
 @app.post("/api/opencode-desktop/pair")
 async def opencode_desktop_pair():
     """Web UI サインイン用のペアリングリンクを発行する (1回限り・5分で失効)。"""
@@ -3434,6 +3555,11 @@ async def opencode_desktop_pair():
         return {"success": False,
                 "message": "Tailscale のホスト名を取得できませんでした。Tailscale の接続を確認してください。"}
     base = base.rstrip("/")
+    # サービスが導入済みなら健全性を確認し、固まっていれば自動で再起動してから発行する
+    if _opencode_desktop_installed() and not await _ensure_opencode_desktop_ready():
+        return {"success": False,
+                "message": "OpenCodeサービスが応答しませんでした (自動再起動を試みましたが回復しませんでした)。"
+                           "「再起動」ボタンを押すか、しばらく待ってから再試行してください。"}
     opencode = _opencode_bin()
     r = await run_cmd(
         _as_user_cmd(username, f"{opencode} pair --url {shlex.quote(base)}"),
@@ -3494,6 +3620,10 @@ async def opencode_desktop_url():
     except (json.JSONDecodeError, AttributeError, TypeError):
         pass  # 設定を読めない場合はホスト名から URL を返す (従来動作)
 
+    # サービスが固まっている場合はここで自動再起動してから URL を返す
+    # (「開く」を押すだけで接続できるようにする。健全なら即座に戻る)
+    await _ensure_opencode_desktop_ready()
+
     url = await _tailscale_https_url(OPENCODE_DESKTOP_SERVE_PORT)
     if not url:
         return {"success": False,
@@ -3503,15 +3633,23 @@ async def opencode_desktop_url():
 
 @app.post("/api/opencode-desktop/restart")
 async def opencode_desktop_restart():
-    """OpenCode のバックグラウンドサービスを再起動する。"""
-    username, home, _shell = get_primary_user()
-    opencode = _opencode_bin()
-    r = await run_cmd(_as_user_cmd(username, f"{opencode} service restart"),
-                      timeout=60, extra_env={"HOME": home})
-    output = (r["stdout"] or r["stderr"] or "").strip()[-500:]
-    if r["returncode"] != 0:
-        return {"success": False, "message": output or "OpenCodeサービスの再起動に失敗しました。"}
-    return {"success": True, "message": "OpenCodeサービスを再起動しました。", "output": output}
+    """OpenCode のバックグラウンドサービスを再起動し、HTTP 応答するまで確認する。"""
+    async with _OPENCODE_DESKTOP_LOCK:
+        res = await _opencode_desktop_restart_service()
+        if not res.get("success"):
+            return {"success": False,
+                    "message": res.get("message") or "OpenCodeサービスの再起動に失敗しました。",
+                    "output": res.get("output", "")}
+        healthy = await _opencode_desktop_wait_healthy(25)
+        if not healthy and await _opencode_desktop_kill_wedged_holder():
+            # 応答しない既存プロセスがポートを握っていた場合は終了させて再起動し直す
+            res2 = await _opencode_desktop_restart_service()
+            if res2.get("success"):
+                healthy = await _opencode_desktop_wait_healthy(25)
+        message = "OpenCodeサービスを再起動しました。"
+        if not healthy:
+            message += " (まだ応答がありません。しばらく待ってから「開く」を試してください)"
+        return {"success": True, "message": message, "output": res.get("output", ""), "healthy": healthy}
 
 
 @app.post("/api/opencode-desktop/headless-script")
