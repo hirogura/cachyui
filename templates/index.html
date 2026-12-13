@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">cachy-UI<span class="logo-version">v.5.1.0</span></span>
+        <span class="logo-text">cachy-UI<span class="logo-version">v.5.1.1</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -853,64 +853,15 @@
         <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;">
           <div style="flex:1;">
             <div style="display:flex;align-items:center;gap:0.5rem;">
-              <span style="font-weight:600;">デスクトップアニメーション</span>
+              <span style="font-weight:600;">デスクトップアニメーションを一括無効化する</span>
               <span id="kde-animation-badge"><span class="badge badge-other">確認中...</span></span>
             </div>
-            <div class="muted" style="font-size:0.78rem;">KDEシステム設定 &gt; アニメーション の「デスクトップアニメーション」と同じ項目 (~/.config/kwinrc の [Plugins] を設定します)。1つずつ設定しなくても、「一括無効化」を押すとすべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにします。</div>
+            <div class="muted" style="font-size:0.78rem;">KDEシステム設定 &gt; アニメーション の「デスクトップアニメーション」を一括で無効化します (~/.config/kwinrc の [Plugins] をすべて無効に設定します)。「適用」を押すと、すべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにします。個別に設定したい場合は、PC上でKDEシステム設定を直接変更してください。</div>
             <div class="muted" id="kde-animation-detail" style="font-size:0.78rem;"></div>
           </div>
         </div>
-        <div class="kde-animation-grid">
-          <label class="kde-animation-label" for="kde-anim-window-open-close">ウィンドウ開閉:</label>
-          <select class="kde-animation-select" id="kde-anim-window-open-close" data-kde-anim-group="window_open_close">
-            <option value="">なし</option>
-            <option value="fade">フェード</option>
-            <option value="scale">スケール</option>
-            <option value="glide">グライド</option>
-          </select>
-          <label class="kde-animation-label" for="kde-anim-window-maximize">ウィンドウ最大化:</label>
-          <select class="kde-animation-select" id="kde-anim-window-maximize" data-kde-anim-group="window_maximize">
-            <option value="">なし</option>
-            <option value="maximize">ストレッチ</option>
-          </select>
-          <label class="kde-animation-label" for="kde-anim-window-minimize">ウィンドウ最小化:</label>
-          <select class="kde-animation-select" id="kde-anim-window-minimize" data-kde-anim-group="window_minimize">
-            <option value="">なし</option>
-            <option value="squash">縮小</option>
-            <option value="magiclamp">魔法のランプ</option>
-          </select>
-          <label class="kde-animation-label" for="kde-anim-fullscreen">フルスクリーン:</label>
-          <select class="kde-animation-select" id="kde-anim-fullscreen" data-kde-anim-group="fullscreen">
-            <option value="">なし</option>
-            <option value="fullscreen">ストレッチ</option>
-          </select>
-          <label class="kde-animation-label" for="kde-anim-peek-desktop">デスクトップを覗く:</label>
-          <select class="kde-animation-select" id="kde-anim-peek-desktop" data-kde-anim-group="peek_desktop">
-            <option value="">なし</option>
-            <option value="eyeonscreen">スクリーンの目</option>
-            <option value="windowaperture">ウィンドウアパーチャー</option>
-          </select>
-          <label class="kde-animation-label" for="kde-anim-virtual-desktop">仮想デスクトップの切り替え:</label>
-          <select class="kde-animation-select" id="kde-anim-virtual-desktop" data-kde-anim-group="virtual_desktop">
-            <option value="">なし</option>
-            <option value="fadedesktop">フェード</option>
-            <option value="slide">スライド</option>
-          </select>
-          <span class="kde-animation-label">フェードするポップアップ:</span>
-          <label class="kde-animation-check"><input type="checkbox" data-kde-anim-checkbox="fadingpopups"> ポップアップをフェードする</label>
-          <span class="kde-animation-label">スライドするポップアップ:</span>
-          <label class="kde-animation-check"><input type="checkbox" data-kde-anim-checkbox="slidingpopups"> Plasma のポップアップをスライド</label>
-          <span class="kde-animation-label">スライドする通知:</span>
-          <label class="kde-animation-check"><input type="checkbox" data-kde-anim-checkbox="slidingnotifications"> Plasma 通知をスライド</label>
-          <span class="kde-animation-label">ログイン:</span>
-          <label class="kde-animation-check"><input type="checkbox" data-kde-anim-checkbox="login"> ログイン時にデスクトップをフェード</label>
-          <span class="kde-animation-label">ログアウト:</span>
-          <label class="kde-animation-check"><input type="checkbox" data-kde-anim-checkbox="logout"> ログアウト画面にフェード</label>
-        </div>
-        <p class="muted" style="font-size:0.78rem;">プルダウンやチェックボックスを変更したら「適用」を押してください。</p>
         <div id="kde-animation-status" class="status-msg"></div>
         <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;">
-          <button class="btn btn-secondary" id="btn-kde-animation-bulk-disable" onclick="bulkDisableKdeDesktopAnimation()">一括無効化</button>
           <button class="btn btn-primary" id="btn-kde-animation-apply" onclick="applyKdeDesktopAnimation()">適用</button>
         </div>
       </div>
@@ -1150,6 +1101,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=73"></script>
+  <script src="/static/app.js?v=74"></script>
 </body>
 </html>

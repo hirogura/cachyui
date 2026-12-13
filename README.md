@@ -133,7 +133,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 | リモートデスクトップ | 同梱の [SelfRDP](https://github.com/hirogura/selfrdp.git) の IronRDP WASM クライアントを内蔵。この PC (127.0.0.1:3389) 専用で、ユーザー名・任意パスワード・解像度を指定して接続。表示は「縮小して全体表示」(既定) / 「ウィンドウに合わせる」 / 「原寸大」から選択。方式は自動判定、描画は軽量化固定。接続中は半角/全角・変換・無変換・Ctrl+Alt+Del・Win・Alt+Tab の特殊キーを送信可能。未導入時はターミナルでインストール (Devolutions Gateway のバイナリのみ公式リリースから取得) |
 | バックアップ/復元 | /iso 内の Clonezilla Live ISO からカーネルを取り出して Limine 起動する無人パーティションバックアップ・復元 (cachyos-clonezilla-auto 方式)。SourceForge から Clonezilla Live ISO を選択・ダウンロードして /iso に保存可能 |
 | Snapper | snapper スナップショットの一覧・作成・復元 (rollback)・削除、複数一括削除、設定 (保持数など) とサブボリュームの管理 |
-| アプリ/設定 | よく使うアプリ (日本語入力・Chrome・Edge・Thunderbird・LibreOffice・VLC・SSH・リモートデスクトップ) のチェック式一括インストールとデスクトップショートカット作成。日本語入力は同梱の `cachyos-mozcjp.sh` を実行。同梱 Ventoy-UI の導入、OpenCode Desktop の導入 (pacman + Tailscale Serve の HTTPS:3379 でテールネット内のみ公開) とペアリングリンク・パスワード表示、SelfRDP同時表示 (OpenCode (左) + このPCの画面 (右・SelfRDP) の分割ページを開く。未導入時は「リモート操作」タブへの案内を表示)、DeepAI Code の導入 (AUR `deepai-code-bin` を paru で導入し、このPCのデスクトップセッションで起動。画面は実機 / SelfRDP で確認)、初期設定 (KDEシステム設定のアニメーションのデスクトップアニメーション項目を kwinrc で設定。「一括無効化」を押すとすべてのプルダウンを「なし」にしチェックボックスをすべてOffにする)、ノートPCの蓋閉じスリープ抑止、pacman ロックファイル削除、旧 simdjson への切り戻し |
+| アプリ/設定 | よく使うアプリ (日本語入力・Chrome・Edge・Thunderbird・LibreOffice・VLC・SSH・リモートデスクトップ) のチェック式一括インストールとデスクトップショートカット作成。日本語入力は同梱の `cachyos-mozcjp.sh` を実行。同梱 Ventoy-UI の導入、OpenCode Desktop の導入 (pacman + Tailscale Serve の HTTPS:3379 でテールネット内のみ公開) とペアリングリンク・パスワード表示、SelfRDP同時表示 (OpenCode (左) + このPCの画面 (右・SelfRDP) の分割ページを開く。未導入時は「リモート操作」タブへの案内を表示)、DeepAI Code の導入 (AUR `deepai-code-bin` を paru で導入し、このPCのデスクトップセッションで起動。画面は実機 / SelfRDP で確認)、初期設定 (KDEシステム設定のアニメーションのデスクトップアニメーションを kwinrc で一括無効化する項目。「適用」を押すとすべてのプルダウンを「なし」にしチェックボックスをすべてOffにする)、ノートPCの蓋閉じスリープ抑止、pacman ロックファイル削除、旧 simdjson への切り戻し |
 | スピードテスト | Ookla 公式 Speedtest CLI のインストールと、日本のサーバーでの回線速度計測 (下り/上り・Ping・ジッタ・パケットロス・結果 URL を表示) |
 | cachy-UI一括管理 | Tailnet内で稼働中のcachy-UI (3355) を自動検出して一覧表示。ピン留めしたサーバーをページ上部に固定表示し、更新間隔 (5秒〜1分) やタブ非表示時の更新停止を設定可能。ホスト名クリックで新しいタブで開く |
 | システム操作 | cachy-UIの再起動・アップデート、PC本体の再起動・シャットダウン |
@@ -170,7 +170,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 - **デスクトップショートカット**: Chrome / Edge / Thunderbird / LibreOffice (Calc・Writer・Impress) / VLC / Dolphin / KDEシステム設定 / Konsole / KWrite / システムモニタ / アップデート (`pacman -Syu`) のショートカットをチェック式でデスクトップに作成します。
 - **Ventoy-UI**: 同梱ソース (`ventoyui/`) を `~/workspace/ventoyui/ventoyui-main` に配置し、systemd サービス (`ventoy-ui`) として登録・起動します。Tailscale Serve 経由 (HTTPS:3363) で利用でき、アプリは別タブで開きます。旧 `/opt/ventoy-ui` もインストール済みとして扱います。
 - **DeepAI Code**: AUR `deepai-code-bin` (公式 AppImage を展開し `/opt/deepai-code` へ配置するプロプライエタリパッケージ) を `paru` で導入します。「開く」はこのPCのデスクトップセッションで起動するため、画面は実機または SelfRDP で確認します (Web 公開・Tailscale Serve は行いません)。
-- **初期設定**: KDEシステム設定 > アニメーション の「デスクトップアニメーション」項目を設定します (`~/.config/kwinrc` の `[Plugins]` を `kwriteconfig6` で書き換え、KWin に再設定を通知)。「一括無効化」を押すとすべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにします。
+- **初期設定**: 「デスクトップアニメーションを一括無効化する」項目を用意します (`~/.config/kwinrc` の `[Plugins]` を `kwriteconfig6` で書き換え、KWin に再設定を通知)。「適用」を押すとすべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにします。個別の設定はPC上でKDEシステム設定を直接変更します。
 - **その他の設定**: ノートPCで画面を閉じてもスリープしない設定 (systemd-logind の蓋閉じ動作を `ignore` に変更) と、pacman のロックファイル (`/var/lib/pacman/db.lck`) の削除を切り替えられます。
 - **旧 simdjson への切り戻し**: `cachyupdate` で simdjson が 2:5.2.0 に更新されると `libsimdjson.so.36` が消え、旧 SONAME にリンクされた nodejs が起動不可になるため、キャッシュ済みの更新直前バージョンへ自動で戻し、`selfcode` / `easy-lxd` サービスを再起動します。
 

@@ -4761,38 +4761,15 @@ function renderKdeDesktopAnimation(data) {
   const badgeEl = document.getElementById('kde-animation-badge');
   const detailEl = document.getElementById('kde-animation-detail');
   if (!badgeEl) return;
-  const groups = data.groups || {};
-  document.querySelectorAll('[data-kde-anim-group]').forEach((sel) => {
-    const g = groups[sel.dataset.kdeAnimGroup];
-    if (g) sel.value = g.selected || '';
-  });
-  const checkboxes = data.checkboxes || {};
-  document.querySelectorAll('[data-kde-anim-checkbox]').forEach((cb) => {
-    cb.checked = !!checkboxes[cb.dataset.kdeAnimCheckbox];
-  });
   badgeEl.innerHTML = data.all_disabled
     ? '<span class="badge badge-other">無効</span>'
     : '<span class="badge badge-active">有効</span>';
   if (detailEl) detailEl.textContent = data.detail || '';
 }
 
-function collectKdeDesktopAnimation() {
-  const groups = {};
-  document.querySelectorAll('[data-kde-anim-group]').forEach((sel) => {
-    groups[sel.dataset.kdeAnimGroup] = sel.value;
-  });
-  const checkboxes = {};
-  document.querySelectorAll('[data-kde-anim-checkbox]').forEach((cb) => {
-    checkboxes[cb.dataset.kdeAnimCheckbox] = cb.checked;
-  });
-  return { groups, checkboxes };
-}
-
 async function postKdeDesktopAnimation(body, idleMessage) {
   const statusEl = document.getElementById('kde-animation-status');
-  const btnDisable = document.getElementById('btn-kde-animation-bulk-disable');
   const btnApply = document.getElementById('btn-kde-animation-apply');
-  if (btnDisable) btnDisable.disabled = true;
   if (btnApply) btnApply.disabled = true;
   if (statusEl) {
     statusEl.className = 'status-msg show info';
@@ -4826,16 +4803,11 @@ async function postKdeDesktopAnimation(body, idleMessage) {
       statusEl.textContent = `エラー: ${e.message}`;
     }
   } finally {
-    if (btnDisable) btnDisable.disabled = false;
     if (btnApply) btnApply.disabled = false;
   }
 }
 
 async function applyKdeDesktopAnimation() {
-  await postKdeDesktopAnimation(collectKdeDesktopAnimation(), 'デスクトップアニメーションの設定を適用しました。');
-}
-
-async function bulkDisableKdeDesktopAnimation() {
   if (!confirm('デスクトップアニメーションを一括無効化しますか？\n\n'
       + 'すべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにします (KDEシステム設定 > アニメーション と同じ設定を ~/.config/kwinrc に書き込みます)。')) return;
   await postKdeDesktopAnimation({ disable_all: true }, 'デスクトップアニメーションを一括無効化しました。');
