@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.6.0")
+app = FastAPI(title="cachy-UI", version="v.5.7.0")
 
 
 @app.middleware("http")
@@ -8090,6 +8090,121 @@ async def kde_desktop_session_empty(req: Request):
                " (「確認を求める」のチェックを外し、「ログイン時」を「空のセッションで開始」に設定しました)。"
                "ログイン時の動作は次回のログインから反映されます。")
     return {"success": True, "message": message, **_kde_desktop_session_state()}
+
+
+# --- 初期設定: Profile-sync-daemonとBpftuneを有効化 (CachyOS Hello の「チューニング」) ---
+# Hello のチェックボックスと同じ状態にする: パッケージを導入しサービスを有効化する。
+#   Profile-sync-daemon: パッケージ profile-sync-daemon、ユーザーサービス psd.service
+#   Bpftune: パッケージ bpftune (無い場合は bpftune-git)、システムサービス bpftune.service
+def _kde_user_session_env(username: str, home: str) -> str | None:
+    """プライマリユーザーの user systemd 用の env 接頭辞を返す (取得できない場合は None)。"""
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return None
+    runtime = f"/run/user/{uid}"
+    return (
+        f"env HOME={shlex.quote(home)} XDG_RUNTIME_DIR={shlex.quote(runtime)} "
+        f"DBUS_SESSION_BUS_ADDRESS={shlex.quote('unix:path=' + runtime + '/bus')} "
+    )
+
+
+def _tuning_service_label(installed: bool, enabled: bool) -> str:
+    if not installed:
+        return "未導入"
+    return "有効" if enabled else "無効"
+
+
+async def _kde_psd_bpftune_state() -> dict:
+    """Profile-sync-daemon と Bpftune の導入・有効状態を返す。"""
+    username, home, _shell = get_primary_user()
+    env_prefix = _kde_user_session_env(username, home) or ""
+    psd_pkg, psd_enabled, bpftune_pkg, bpftune_git, bpftune_gaming, bpftune_enabled = await asyncio.gather(
+        run_cmd("pacman -Q profile-sync-daemon >/dev/null 2>&1", timeout=10),
+        run_cmd(_as_user_cmd(username, f"{env_prefix}systemctl --user is-enabled psd.service"),
+                timeout=10, extra_env={"HOME": home}),
+        run_cmd("pacman -Q bpftune >/dev/null 2>&1", timeout=10),
+        run_cmd("pacman -Q bpftune-git >/dev/null 2>&1", timeout=10),
+        run_cmd("pacman -Q bpftune-gaming >/dev/null 2>&1", timeout=10),
+        run_cmd("systemctl is-enabled bpftune.service 2>/dev/null", timeout=10),
+    )
+    psd_installed = psd_pkg["returncode"] == 0
+    psd_on = psd_installed and psd_enabled["stdout"].strip() == "enabled"
+    bpftune_installed = any(
+        r["returncode"] == 0 for r in (bpftune_pkg, bpftune_git, bpftune_gaming))
+    bpftune_on = bpftune_installed and bpftune_enabled["stdout"].strip() == "enabled"
+    enabled = psd_on and bpftune_on
+    detail = (f"Profile-sync-daemon: {_tuning_service_label(psd_installed, psd_on)} / "
+              f"Bpftune: {_tuning_service_label(bpftune_installed, bpftune_on)}")
+    return {
+        "enabled": enabled,
+        "psd": {"installed": psd_installed, "enabled": psd_on},
+        "bpftune": {"installed": bpftune_installed, "enabled": bpftune_on},
+        "detail": detail,
+    }
+
+
+@app.get("/api/apps/kde-psd-bpftune")
+async def kde_psd_bpftune_status():
+    """Profile-sync-daemon / Bpftune の現在の状態を返す。"""
+    return await _kde_psd_bpftune_state()
+
+
+@app.post("/api/apps/kde-psd-bpftune")
+async def kde_psd_bpftune_enable(req: Request):
+    """Profile-sync-daemon と Bpftune を導入 (必要時) して有効化する。"""
+    data = await _get_json(req)
+    if not _as_bool(data.get("enable", True)):
+        return {"success": False,
+                "message": "この項目は「Profile-sync-daemonとBpftuneを有効化」有効化のみ対応しています。"
+                           "無効化する場合はPC上で各サービスを停止してください。",
+                **await _kde_psd_bpftune_state()}
+    username, home, _shell = get_primary_user()
+    state = await _kde_psd_bpftune_state()
+    # 未導入のパッケージをインストールする (bpftune は提供パッケージが無い環境向けに -git を使う)
+    to_install: list[str] = []
+    if not state["psd"]["installed"]:
+        to_install.append("profile-sync-daemon")
+    if not state["bpftune"]["installed"]:
+        to_install.append("bpftune-git")
+    if to_install:
+        r = await run_cmd(
+            _sudo(f"pacman -S --noconfirm --needed {' '.join(to_install)}"), timeout=600)
+        if r["returncode"] != 0:
+            err = (r["stderr"] or r["stdout"]).strip()[-500:]
+            return {"success": False,
+                    "message": f"パッケージのインストールに失敗しました ({' '.join(to_install)}): {err}",
+                    **await _kde_psd_bpftune_state()}
+    start_failed: list[str] = []
+    env_prefix = _kde_user_session_env(username, home)
+    if env_prefix is None:
+        return {"success": False, "message": f"ユーザー {username} が見つかりません。",
+                **await _kde_psd_bpftune_state()}
+    # Profile-sync-daemon を有効化して開始する (ユーザーサービス)
+    r = await run_cmd(
+        _as_user_cmd(username, f"{env_prefix}systemctl --user enable --now psd.service"),
+        timeout=60, extra_env={"HOME": home})
+    if r["returncode"] != 0:
+        start_failed.append("Profile-sync-daemon")
+    # Bpftune を有効化して開始する (システムサービス。起動失敗でも有効化自体は成立させる)
+    r = await run_cmd(_sudo("systemctl enable bpftune.service"), timeout=60)
+    if r["returncode"] != 0:
+        start_failed.append("Bpftune")
+    else:
+        r = await run_cmd(_sudo("systemctl start bpftune.service"), timeout=60)
+        if r["returncode"] != 0:
+            start_failed.append("Bpftune")
+    state = await _kde_psd_bpftune_state()
+    if not state["enabled"]:
+        return {"success": False,
+                "message": "サービスの有効化に失敗しました "
+                           f"({state['detail']})。systemctl の状態を確認してください。",
+                **state}
+    message = ("Profile-sync-daemonとBpftuneを有効化しました"
+               " (両サービスを有効化し、開始を試みました)。")
+    if start_failed:
+        message += f" ただし {', '.join(start_failed)} の開始に失敗したため、次回の起動時に有効化されます。"
+    return {"success": True, "message": message, **state}
 
 
 # 9. cachy-UI Fleet Management (Tailnet-wide bulk management)

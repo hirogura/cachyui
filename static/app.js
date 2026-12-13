@@ -3579,6 +3579,7 @@ async function loadAppsPage() {
   await loadKdeScreenLock();
   await loadKdePowerSaving();
   await loadKdeDesktopSession();
+  await loadKdePsdBpftune();
   await loadVentoyUI();
   await loadDeepAICode();
   await loadSpeedtestStatus();
@@ -4993,6 +4994,72 @@ async function enableKdeDesktopSession() {
     }
     renderKdeDesktopSession(data);
     if (data.success) showStatus(data.message || '設定しました', 'success');
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// --- 初期設定: Profile-sync-daemonとBpftuneを有効化 (CachyOS Hello の「チューニング」) ---
+async function loadKdePsdBpftune() {
+  const badgeEl = document.getElementById('kde-psd-bpftune-badge');
+  const detailEl = document.getElementById('kde-psd-bpftune-detail');
+  const statusEl = document.getElementById('kde-psd-bpftune-status');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  try {
+    const resp = await fetch('/api/apps/kde-psd-bpftune');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderKdePsdBpftune(data);
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `状態取得エラー: ${e.message}`;
+    }
+  }
+}
+
+function renderKdePsdBpftune(data) {
+  const badgeEl = document.getElementById('kde-psd-bpftune-badge');
+  const detailEl = document.getElementById('kde-psd-bpftune-detail');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = data.enabled
+    ? '<span class="badge badge-active">有効</span>'
+    : '<span class="badge badge-other">無効</span>';
+  if (detailEl) detailEl.textContent = data.detail || '';
+}
+
+async function enableKdePsdBpftune() {
+  const statusEl = document.getElementById('kde-psd-bpftune-status');
+  const btn = document.getElementById('btn-kde-psd-bpftune-enable');
+  if (!confirm('Profile-sync-daemonとBpftuneを有効化しますか？\n\n'
+      + 'パッケージが未導入の場合はインストールし、両サービスを有効化して開始します。')) return;
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> 設定中...';
+  }
+  try {
+    const resp = await fetch('/api/apps/kde-psd-bpftune', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable: true }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || (data.success ? '有効化しました。' : '設定に失敗しました。');
+    }
+    renderKdePsdBpftune(data);
+    if (data.success) showStatus(data.message || '有効化しました', 'success');
   } catch (e) {
     if (statusEl) {
       statusEl.className = 'status-msg show error';
