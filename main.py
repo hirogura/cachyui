@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.0.1")
+app = FastAPI(title="cachy-UI", version="v.5.1.0")
 
 
 @app.middleware("http")
@@ -7251,6 +7251,230 @@ async def apps_shortcuts_create(req: Request):
     success = all(v["success"] for v in results.values())
     summary = ", ".join(f"{SHORTCUT_DEFS[k]['label']}: {'OK' if v['success'] else 'NG'}" for k, v in results.items())
     return {"success": success, "results": results, "message": summary}
+
+
+# ============================================================
+# 8.7 初期設定 (KDE システム設定 > アニメーション)
+# ============================================================
+# 「デスクトップアニメーション」の設定は ~/.config/kwinrc の [Plugins] に
+# "<プラグインID>Enabled" = true/false で保存される (KDEシステム設定の「アニメーション」と同じ)。
+# プルダウン項目は排他グループ (グループ内で有効なのは1つだけ) で、「なし」は全て無効を意味する。
+# チェックボックス項目は個別のプラグインの有効/無効。
+# 各プラグインの既定値 (EnabledByDefault) は kwin の metadata.json / builtin-effects/*.json と同じ値。
+KDE_ANIMATION_GROUPS: list[dict] = [
+    {"key": "window_open_close", "label": "ウィンドウ開閉", "effects": [
+        {"id": "fade", "label": "フェード", "default": False},
+        {"id": "scale", "label": "スケール", "default": True},
+        {"id": "glide", "label": "グライド", "default": False},
+    ]},
+    {"key": "window_maximize", "label": "ウィンドウ最大化", "effects": [
+        {"id": "maximize", "label": "ストレッチ", "default": True},
+    ]},
+    {"key": "window_minimize", "label": "ウィンドウ最小化", "effects": [
+        {"id": "squash", "label": "縮小", "default": True},
+        {"id": "magiclamp", "label": "魔法のランプ", "default": False},
+    ]},
+    {"key": "fullscreen", "label": "フルスクリーン", "effects": [
+        {"id": "fullscreen", "label": "ストレッチ", "default": True},
+    ]},
+    {"key": "peek_desktop", "label": "デスクトップを覗く", "effects": [
+        {"id": "eyeonscreen", "label": "スクリーンの目", "default": False},
+        {"id": "windowaperture", "label": "ウィンドウアパーチャー", "default": True},
+    ]},
+    {"key": "virtual_desktop", "label": "仮想デスクトップの切り替え", "effects": [
+        {"id": "fadedesktop", "label": "フェード", "default": False},
+        {"id": "slide", "label": "スライド", "default": True},
+    ]},
+]
+
+KDE_ANIMATION_CHECKBOXES: list[dict] = [
+    {"id": "fadingpopups", "label": "ポップアップをフェードする", "default": True},
+    {"id": "slidingpopups", "label": "Plasma のポップアップをスライド", "default": True},
+    {"id": "slidingnotifications", "label": "Plasma 通知をスライド", "default": True},
+    {"id": "login", "label": "ログイン時にデスクトップをフェード", "default": True},
+    {"id": "logout", "label": "ログアウト画面にフェード", "default": True},
+]
+
+KDE_ANIMATION_DEFAULTS: dict[str, bool] = {
+    **{e["id"]: e["default"] for g in KDE_ANIMATION_GROUPS for e in g["effects"]},
+    **{c["id"]: c["default"] for c in KDE_ANIMATION_CHECKBOXES},
+}
+
+
+def _parse_kwin_plugin_states(kwinrc_path: str) -> dict[str, bool]:
+    """kwinrc [Plugins] の <id>Enabled を読み、未設定キーは既定値で補う。"""
+    states = dict(KDE_ANIMATION_DEFAULTS)
+    try:
+        with open(kwinrc_path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return states
+    in_plugins = False
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        if line.startswith("["):
+            in_plugins = line == "[Plugins]"
+            continue
+        if not in_plugins or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        name = key.strip()
+        # Plasma 5 形式の kwin4_effect_<id>Enabled にも対応する
+        if name.startswith("kwin4_effect_"):
+            name = name[len("kwin4_effect_"):]
+        if not name.endswith("Enabled"):
+            continue
+        plugin_id = name[:-len("Enabled")]
+        if plugin_id not in states:
+            continue
+        states[plugin_id] = value.strip().lower() in ("true", "1", "on", "yes")
+    return states
+
+
+def _kde_animation_state(kwinrc_path: str | None = None) -> dict:
+    """現在のデスクトップアニメーション設定を返す (プルダウン選択値とチェックボックス値)。"""
+    if kwinrc_path is None:
+        _username, home, _shell = get_primary_user()
+        kwinrc_path = os.path.join(home, ".config", "kwinrc")
+    states = _parse_kwin_plugin_states(kwinrc_path)
+    groups: dict = {}
+    for group in KDE_ANIMATION_GROUPS:
+        selected = ""
+        for effect in group["effects"]:
+            if states.get(effect["id"]):
+                selected = effect["id"]
+                break
+        groups[group["key"]] = {
+            "label": group["label"],
+            "selected": selected,
+            "options": [{"id": e["id"], "label": e["label"]} for e in group["effects"]],
+        }
+    checkboxes = {c["id"]: bool(states.get(c["id"])) for c in KDE_ANIMATION_CHECKBOXES}
+    all_disabled = (
+        all(v["selected"] == "" for v in groups.values())
+        and not any(checkboxes.values())
+    )
+    return {
+        "groups": groups,
+        "checkboxes": checkboxes,
+        "all_disabled": all_disabled,
+        "kwinrc_exists": os.path.exists(kwinrc_path),
+        "kwinrc": kwinrc_path,
+        "detail": (
+            "すべてのプルダウンが「なし」で、チェックボックスもすべて外れています"
+            if all_disabled
+            else "アニメーションの一部またはすべてが有効です"
+        ),
+    }
+
+
+def _find_kwriteconfig() -> tuple[str, str] | None:
+    """(kwriteconfig のパス, キー接頭辞) を返す。見つからなければ None。"""
+    for name, prefix in (("kwriteconfig6", ""), ("kwriteconfig5", "kwin4_effect_")):
+        path = shutil.which(name)
+        if path:
+            return path, prefix
+    return None
+
+
+async def _write_kwin_plugin_states(updates: dict[str, bool]) -> dict:
+    """kwriteconfig で kwinrc [Plugins] をプライマリユーザーとして書き換える。"""
+    found = _find_kwriteconfig()
+    if not found:
+        return {"returncode": 1, "stdout": "",
+                "stderr": "kwriteconfig6 / kwriteconfig5 が見つかりません (KDE 環境ではありません)"}
+    kwrite, prefix = found
+    username, home, _shell = get_primary_user()
+    kwinrc = os.path.join(home, ".config", "kwinrc")
+    for plugin_id, enabled in updates.items():
+        key = f"{prefix}{plugin_id}Enabled"
+        value = "true" if enabled else "false"
+        cmd = (
+            f"env HOME={shlex.quote(home)} {shlex.quote(kwrite)}"
+            f" --file {shlex.quote(kwinrc)} --group Plugins"
+            f" --key {shlex.quote(key)} {value}"
+        )
+        r = await run_cmd(_as_user_cmd(username, cmd), timeout=15)
+        if r["returncode"] != 0:
+            return r
+    return {"returncode": 0, "stdout": "", "stderr": ""}
+
+
+async def _reconfigure_kwin() -> dict:
+    """プライマリユーザーのセッションに KWin の再設定を通知する (best effort)。"""
+    username, home, _shell = get_primary_user()
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return {"returncode": -1, "stdout": "", "stderr": f"user not found: {username}"}
+    qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
+    if not qdbus:
+        return {"returncode": -1, "stdout": "", "stderr": "qdbus6 / qdbus が見つかりません"}
+    runtime = f"/run/user/{uid}"
+    env_prefix = (
+        f"env HOME={shlex.quote(home)} XDG_RUNTIME_DIR={shlex.quote(runtime)} "
+        f"DBUS_SESSION_BUS_ADDRESS={shlex.quote('unix:path=' + runtime + '/bus')} "
+    )
+    return await run_cmd(
+        _as_user_cmd(username, f"{env_prefix}{shlex.quote(qdbus)} org.kde.KWin /KWin reconfigure"),
+        timeout=10,
+    )
+
+
+@app.get("/api/apps/kde-desktop-animation")
+async def kde_desktop_animation_status():
+    """現在のデスクトップアニメーション設定を返す。"""
+    return await asyncio.to_thread(_kde_animation_state)
+
+
+@app.post("/api/apps/kde-desktop-animation")
+async def kde_desktop_animation_set(req: Request):
+    """デスクトップアニメーションを適用する。disable_all=true で全て無効化する。"""
+    data = await _get_json(req)
+    disable_all = _as_bool(data["disable_all"]) if "disable_all" in data else False
+    updates: dict[str, bool] = {}
+    if disable_all:
+        updates = {plugin_id: False for plugin_id in KDE_ANIMATION_DEFAULTS}
+    else:
+        selections = data.get("groups") or {}
+        checkboxes = data.get("checkboxes") or {}
+        if not isinstance(selections, dict) or not isinstance(checkboxes, dict):
+            raise HTTPException(status_code=400, detail="groups and checkboxes must be objects")
+        group_by_key = {g["key"]: g for g in KDE_ANIMATION_GROUPS}
+        for key, selected in selections.items():
+            group = group_by_key.get(key)
+            if group is None:
+                raise HTTPException(status_code=400, detail=f"invalid animation group: {key}")
+            selected = str(selected or "")
+            valid = {e["id"] for e in group["effects"]}
+            if selected and selected not in valid:
+                raise HTTPException(status_code=400, detail=f"invalid animation selection: {key}={selected}")
+            for effect in group["effects"]:
+                updates[effect["id"]] = effect["id"] == selected
+        checkbox_ids = {c["id"] for c in KDE_ANIMATION_CHECKBOXES}
+        for plugin_id, value in checkboxes.items():
+            if plugin_id not in checkbox_ids:
+                raise HTTPException(status_code=400, detail=f"invalid animation checkbox: {plugin_id}")
+            updates[plugin_id] = _as_bool(value)
+        if not updates:
+            raise HTTPException(status_code=400, detail="no animation settings given")
+
+    r = await _write_kwin_plugin_states(updates)
+    if r["returncode"] != 0:
+        err = (r["stderr"] or r["stdout"]).strip()[:500]
+        return {"success": False, "message": f"設定の書き込みに失敗しました: {err}",
+                **_kde_animation_state()}
+    reconfig = await _reconfigure_kwin()
+    if disable_all:
+        message = ("デスクトップアニメーションを一括無効化しました"
+                   " (すべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにしました)。")
+    else:
+        message = "デスクトップアニメーションの設定を適用しました。"
+    if reconfig["returncode"] != 0:
+        message += " KWin への即時反映はできませんでした。再ログイン後に反映されます。"
+    return {"success": True, "message": message, **_kde_animation_state()}
 
 
 # 9. cachy-UI Fleet Management (Tailnet-wide bulk management)

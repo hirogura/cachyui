@@ -1175,6 +1175,42 @@ select:disabled {
 
 .fleet-offline { opacity: 0.65; }
 
+/* ── 初期設定: デスクトップアニメーション ── */
+.kde-animation-grid {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) 1fr;
+  gap: 0.45rem 0.8rem;
+  align-items: center;
+  margin: 0.75rem 0;
+}
+.kde-animation-label {
+  text-align: right;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+.kde-animation-select {
+  width: 100%;
+  max-width: 460px;
+  padding: 0.5rem;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+}
+.kde-animation-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+@media (max-width: 600px) {
+  .kde-animation-grid { grid-template-columns: 1fr; }
+  .kde-animation-label { text-align: left; }
+}
+
 /* ── Responsive ── */
 @media (max-width: 768px) {
   .sidebar { width: 52px; }

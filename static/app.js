@@ -3574,6 +3574,7 @@ const APPS_INSTALL_DEFS = [
 async function loadAppsPage() {
   await loadAppsStatus();
   await loadAppsShortcuts();
+  await loadKdeDesktopAnimation();
   await loadVentoyUI();
   await loadDeepAICode();
   await loadSpeedtestStatus();
@@ -4732,6 +4733,112 @@ async function createSelectedShortcuts() {
     statusEl.className = 'status-msg show error';
     statusEl.textContent = `エラー: ${e.message}`;
   }
+}
+
+// --- 初期設定: デスクトップアニメーション (KDEシステム設定 > アニメーション) ---
+async function loadKdeDesktopAnimation() {
+  const badgeEl = document.getElementById('kde-animation-badge');
+  const detailEl = document.getElementById('kde-animation-detail');
+  const statusEl = document.getElementById('kde-animation-status');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  try {
+    const resp = await fetch('/api/apps/kde-desktop-animation');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderKdeDesktopAnimation(data);
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `状態取得エラー: ${e.message}`;
+    }
+  }
+}
+
+function renderKdeDesktopAnimation(data) {
+  const badgeEl = document.getElementById('kde-animation-badge');
+  const detailEl = document.getElementById('kde-animation-detail');
+  if (!badgeEl) return;
+  const groups = data.groups || {};
+  document.querySelectorAll('[data-kde-anim-group]').forEach((sel) => {
+    const g = groups[sel.dataset.kdeAnimGroup];
+    if (g) sel.value = g.selected || '';
+  });
+  const checkboxes = data.checkboxes || {};
+  document.querySelectorAll('[data-kde-anim-checkbox]').forEach((cb) => {
+    cb.checked = !!checkboxes[cb.dataset.kdeAnimCheckbox];
+  });
+  badgeEl.innerHTML = data.all_disabled
+    ? '<span class="badge badge-other">無効</span>'
+    : '<span class="badge badge-active">有効</span>';
+  if (detailEl) detailEl.textContent = data.detail || '';
+}
+
+function collectKdeDesktopAnimation() {
+  const groups = {};
+  document.querySelectorAll('[data-kde-anim-group]').forEach((sel) => {
+    groups[sel.dataset.kdeAnimGroup] = sel.value;
+  });
+  const checkboxes = {};
+  document.querySelectorAll('[data-kde-anim-checkbox]').forEach((cb) => {
+    checkboxes[cb.dataset.kdeAnimCheckbox] = cb.checked;
+  });
+  return { groups, checkboxes };
+}
+
+async function postKdeDesktopAnimation(body, idleMessage) {
+  const statusEl = document.getElementById('kde-animation-status');
+  const btnDisable = document.getElementById('btn-kde-animation-bulk-disable');
+  const btnApply = document.getElementById('btn-kde-animation-apply');
+  if (btnDisable) btnDisable.disabled = true;
+  if (btnApply) btnApply.disabled = true;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> 設定を適用中...';
+  }
+  try {
+    const resp = await fetch('/api/apps/kde-desktop-animation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (data.success) {
+      if (statusEl) {
+        statusEl.className = 'status-msg show success';
+        statusEl.textContent = data.message || idleMessage;
+      }
+      renderKdeDesktopAnimation(data);
+      showStatus(data.message || idleMessage, 'success');
+    } else {
+      if (statusEl) {
+        statusEl.className = 'status-msg show error';
+        statusEl.textContent = data.message || '設定に失敗しました。';
+      }
+      renderKdeDesktopAnimation(data);
+    }
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+  } finally {
+    if (btnDisable) btnDisable.disabled = false;
+    if (btnApply) btnApply.disabled = false;
+  }
+}
+
+async function applyKdeDesktopAnimation() {
+  await postKdeDesktopAnimation(collectKdeDesktopAnimation(), 'デスクトップアニメーションの設定を適用しました。');
+}
+
+async function bulkDisableKdeDesktopAnimation() {
+  if (!confirm('デスクトップアニメーションを一括無効化しますか？\n\n'
+      + 'すべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにします (KDEシステム設定 > アニメーション と同じ設定を ~/.config/kwinrc に書き込みます)。')) return;
+  await postKdeDesktopAnimation({ disable_all: true }, 'デスクトップアニメーションを一括無効化しました。');
 }
 
 // --- cachy-UI Fleet (一括管理) ---
