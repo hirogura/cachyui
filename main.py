@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.7.0")
+app = FastAPI(title="cachy-UI", version="v.5.7.1")
 
 
 @app.middleware("http")
@@ -7798,8 +7798,12 @@ async def kde_bing_wallpaper_enable(req: Request):
 
 
 # --- 初期設定: スクリーンロックを無効化する (KDEシステム設定 > スクリーンロック) ---
-# 「画面を自動的にロックする」= ~/.config/kscreenlockerrc [Daemon] Autolock (既定 true)。
-# 「しない」は Autolock=false。
+# 「画面を自動的にロックする」= ~/.config/kscreenlockerrc [Daemon] の Autolock と Timeout。
+# KDE のスクリーンロック設定 (kcm_screenlocker) は表示する選択肢を Timeout だけで決め
+# (0 =「しない」、未設定時は既定の 5 分)、「しない」を選ぶと Autolock=false と Timeout=0
+# の両方を書く。そのため Autolock=false だけ書くと自動ロック自体は止まるが、画面上は
+# 「5 分」のままになる。KCM で「しない」を選んだ時と同じ組み合わせを書くこと。
+# Autolock の既定は true、Timeout の既定は 5 (kscreenlockersettings.kcfg)。
 def _kde_screen_lock_state(kscreenlockerrc_path: str | None = None) -> dict:
     """現在のスクリーンロック (自動ロック) 設定を返す。"""
     if kscreenlockerrc_path is None:
@@ -7811,10 +7815,29 @@ def _kde_screen_lock_state(kscreenlockerrc_path: str | None = None) -> dict:
         autolock = True  # 未設定時は既定どおり自動ロック有効
     else:
         autolock = autolock_raw.strip().lower() in ("true", "1", "on", "yes")
-    disabled = not autolock
+    timeout_raw = daemon.get("timeout")
+    if timeout_raw is None:
+        timeout: float | None = 5.0  # 未設定時は既定の 5 分
+    else:
+        try:
+            timeout = float(timeout_raw)
+        except ValueError:
+            timeout = None
+    timeout_zero = timeout == 0
+    disabled = not autolock and timeout_zero
     if disabled:
         detail = "「画面を自動的にロックする」は「しない」です"
-    elif autolock_raw is None:
+    elif not autolock:
+        timeout_label = ("未設定 (既定: 5分)" if timeout_raw is None
+                         else f"{timeout_raw}分" if timeout is None
+                         else f"{int(timeout) if float(timeout).is_integer() else timeout}分")
+        detail = ("「画面を自動的にロックする」は無効化されていますが、Timeout が "
+                  f"{timeout_label} のため KDEシステム設定では「しない」と表示されません "
+                  "(この項目を有効にすると Timeout=0 にして「しない」にします)")
+    elif timeout_zero:
+        detail = ("Timeout が 0 ですが Autolock が有効です "
+                  "(この項目を有効にすると両方を「しない」の状態にします)")
+    elif autolock_raw is None and timeout_raw is None:
         detail = "「画面を自動的にロックする」が有効です (未設定のため既定で有効)"
     else:
         detail = "「画面を自動的にロックする」が有効です"
@@ -7822,24 +7845,60 @@ def _kde_screen_lock_state(kscreenlockerrc_path: str | None = None) -> dict:
         "enabled": disabled,
         "autolock": autolock,
         "autolock_set": autolock_raw is not None,
+        "timeout": (int(timeout) if timeout is not None and float(timeout).is_integer()
+                    else timeout),
+        "timeout_set": timeout_raw is not None,
         "detail": detail,
         "kscreenlockerrc": kscreenlockerrc_path,
     }
 
 
 async def _disable_screen_autolock(username: str, home: str) -> dict:
-    """kscreenlockerrc [Daemon] Autolock=false をプライマリユーザーとして書き込む。"""
+    """kscreenlockerrc [Daemon] Autolock=false / Timeout=0 をプライマリユーザーとして書き込む。
+
+    KCM で「画面を自動的にロックする」を「しない」に選んだ時と同じ組み合わせにする
+    (Timeout が入っていないと画面上は既定の「5 分」と表示され続けるため)。
+    """
     found = _find_kwriteconfig()
     if not found:
         return {"returncode": 1, "stdout": "",
                 "stderr": "kwriteconfig6 / kwriteconfig5 が見つかりません (KDE 環境ではありません)"}
     kwrite, _prefix = found
     kscreenlockerrc = os.path.join(home, ".config", "kscreenlockerrc")
-    cmd = (
-        f"env HOME={shlex.quote(home)} {shlex.quote(kwrite)}"
-        f" --file {shlex.quote(kscreenlockerrc)} --group Daemon --key Autolock false"
+    for key, value in (("Autolock", "false"), ("Timeout", "0")):
+        cmd = (
+            f"env HOME={shlex.quote(home)} {shlex.quote(kwrite)}"
+            f" --file {shlex.quote(kscreenlockerrc)} --group Daemon --key {key} {value}"
+        )
+        r = await run_cmd(_as_user_cmd(username, cmd), timeout=15)
+        if r["returncode"] != 0:
+            return r
+    return {"returncode": 0, "stdout": "", "stderr": ""}
+
+
+async def _reconfigure_screen_locker() -> dict:
+    """プライマリユーザーのセッションのスクリーンロックに設定の再読み込みを通知する (best effort)。
+
+    KWin の再設定では読み直されないため、org.kde.screensaver の configure を呼ぶ
+    (KCM で設定を保存した時と同じ再読み込み経路)。
+    """
+    username, home, _shell = get_primary_user()
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return {"returncode": -1, "stdout": "", "stderr": f"user not found: {username}"}
+    qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
+    if not qdbus:
+        return {"returncode": -1, "stdout": "", "stderr": "qdbus6 / qdbus が見つかりません"}
+    runtime = f"/run/user/{uid}"
+    env_prefix = (
+        f"env HOME={shlex.quote(home)} XDG_RUNTIME_DIR={shlex.quote(runtime)} "
+        f"DBUS_SESSION_BUS_ADDRESS={shlex.quote('unix:path=' + runtime + '/bus')} "
     )
-    return await run_cmd(_as_user_cmd(username, cmd), timeout=15)
+    return await run_cmd(
+        _as_user_cmd(username, f"{env_prefix}{shlex.quote(qdbus)} org.kde.screensaver /ScreenSaver configure"),
+        timeout=10,
+    )
 
 
 @app.get("/api/apps/kde-screen-lock")
@@ -7863,12 +7922,19 @@ async def kde_screen_lock_disable(req: Request):
         err = (r["stderr"] or r["stdout"]).strip()[:500]
         return {"success": False, "message": f"設定の書き込みに失敗しました: {err}",
                 **_kde_screen_lock_state()}
-    reconfig = await _reconfigure_kwin()
+    reconfig = await _reconfigure_screen_locker()
+    state = _kde_screen_lock_state()
+    if not state["enabled"]:
+        return {"success": False,
+                "message": "スクリーンロックを無効化できませんでした"
+                           " (書き込み後も「画面を自動的にロックする」が「しない」になっていません)。"
+                           "KDEシステム設定で確認してください。",
+                **state}
     message = ("スクリーンロックを無効化しました"
                " (「画面を自動的にロックする」を「しない」に設定しました)。")
     if reconfig["returncode"] != 0:
-        message += " KWin への即時反映はできませんでした。再ログイン後に反映されます。"
-    return {"success": True, "message": message, **_kde_screen_lock_state()}
+        message += " スクリーンロックへの即時反映はできませんでした。再ログイン後に反映されます。"
+    return {"success": True, "message": message, **state}
 
 
 # --- 初期設定: 省電力機能を無効化する (KDEシステム設定 > 電源管理) ---
