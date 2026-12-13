@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.5.0.0**
+現在のバージョン: **v.5.0.1**
+
+## v.5.0.1 の主な変更点
+
+- 「アプリ/設定」の OpenCode Desktop をインストールして「開く」を押すと「Tailscale Serve の 3379 番が設定されていません」と表示される問題を修正しました。ターミナルへ複数行を一括投入していたため、fish 環境では実行中の `opencode service status` が後続行の `tailscale serve` 設定を標準入力として消費し、設定行がシェルに届いていませんでした (実機で再現)。インストールコマンドを1行にまとめ (serve 設定は `;` で接続し成否に縛られない)、`service start` / `service status` の標準入力を `/dev/null` にしました。あわせて「開く」時に Serve が未設定なら、バックエンドから設定し直してから URL を返すようにし、再インストールなしで開けるようにしました。
 
 ## v.5.0.0 の主な変更点
 

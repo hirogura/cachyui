@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.0.0")
+app = FastAPI(title="cachy-UI", version="v.5.0.1")
 
 
 @app.middleware("http")
@@ -3479,9 +3479,18 @@ async def opencode_desktop_url():
         web = any(f":{OPENCODE_DESKTOP_SERVE_PORT}" in name
                   for name in (cfg.get("Web") or {}))
         if not tcp and not web:
-            return {"success": False,
-                    "message": f"Tailscale Serve の {OPENCODE_DESKTOP_SERVE_PORT} 番が設定されていません。"
-                               "「OpenCode Desktopをインストール」を再実行してください。"}
+            # インストールはターミナルへの投入だが、opencode service status が
+            # 標準入力を読み後続の serve 設定行が届いていないことがある (fish で再現)。
+            # バックエンド (root) から設定し直し、再インストールなしで開けるようにする。
+            r = await run_cmd(
+                f"tailscale serve --bg --https={OPENCODE_DESKTOP_SERVE_PORT} http://127.0.0.1:49374",
+                timeout=20, stdin_data="")
+            if r["returncode"] != 0:
+                detail = ((r["stderr"] or r["stdout"] or "").strip())[-300:]
+                return {"success": False,
+                        "message": f"Tailscale Serve の {OPENCODE_DESKTOP_SERVE_PORT} 番が設定されていません。"
+                                   "「OpenCode Desktopをインストール」を再実行してください。"
+                                   + (f" (serve 設定の失敗: {detail})" if detail else "")}
     except (json.JSONDecodeError, AttributeError, TypeError):
         pass  # 設定を読めない場合はホスト名から URL を返す (従来動作)
 

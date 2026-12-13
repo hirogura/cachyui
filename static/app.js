@@ -3851,20 +3851,23 @@ async function installOpenCodeDesktop() {
     + 'if ss -ltn "sport = :49374" 2>/dev/null | grep -q ":49374"; then '
     + '  echo "ポート 49374 は既に待ち受け中です。既存のサービスを利用します。"; '
     + 'else '
-    + asUser('"$B" service start; ')
+    // </dev/null を付けないと service status が端末の標準入力を読み、後続コマンドを消費する。
+    + asUser('"$B" service start < /dev/null; ')
     + 'fi; '
-    + asUser('"$B" service status || true')
+    + asUser('"$B" service status < /dev/null || true')
     + "'";
-  // serve 設定はサービスの成否に縛られないよう別の行で実行する (途中で止まると未設定になるため)。
+  // 1行で送る。複数行にすると fish では実行中コマンドが端末入力を読み込み、後続行の
+  // tailscale serve 設定がシェルに届かず未設定になる (実機で再現)。serve 設定は
+  // サービスの成否に縛られないよう `;` で接続する。
   const installCmd = [
     'sudo pacman -Syu --noconfirm',
     'sudo pacman -S --noconfirm --needed opencode opencode-desktop',
     'mkdir -p "$HOME/.config/autostart"',
     autostartCmd,
     serviceCmd,
-  ].join(' && ') + '\n'
-    + 'sudo tailscale serve --bg --https=3379 http://127.0.0.1:49374\n'
-    + 'sudo tailscale serve status\n';
+  ].join(' && ')
+    + '; sudo tailscale serve --bg --https=3379 http://127.0.0.1:49374'
+    + '; sudo tailscale serve status\n';
 
   await sendToTerminal(
     installCmd,
