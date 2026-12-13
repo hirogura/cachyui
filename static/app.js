@@ -3577,6 +3577,7 @@ async function loadAppsPage() {
   await loadKdeBingWallpaper();
   await loadKdeDesktopAnimation();
   await loadKdeScreenLock();
+  await loadKdePowerSaving();
   await loadVentoyUI();
   await loadDeepAICode();
   await loadSpeedtestStatus();
@@ -4859,6 +4860,72 @@ async function enableKdeScreenLockDisable() {
     }
     renderKdeScreenLock(data);
     if (data.success) showStatus(data.message || 'スクリーンロックを無効化しました', 'success');
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// --- 初期設定: 省電力機能を無効化する (KDEシステム設定 > 電源管理) ---
+async function loadKdePowerSaving() {
+  const badgeEl = document.getElementById('kde-power-saving-badge');
+  const detailEl = document.getElementById('kde-power-saving-detail');
+  const statusEl = document.getElementById('kde-power-saving-status');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  try {
+    const resp = await fetch('/api/apps/kde-power-saving');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderKdePowerSaving(data);
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `状態取得エラー: ${e.message}`;
+    }
+  }
+}
+
+function renderKdePowerSaving(data) {
+  const badgeEl = document.getElementById('kde-power-saving-badge');
+  const detailEl = document.getElementById('kde-power-saving-detail');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = data.enabled
+    ? '<span class="badge badge-active">有効</span>'
+    : '<span class="badge badge-other">無効</span>';
+  if (detailEl) detailEl.textContent = data.detail || '';
+}
+
+async function enableKdePowerSavingDisable() {
+  const statusEl = document.getElementById('kde-power-saving-status');
+  const btn = document.getElementById('btn-kde-power-saving-enable');
+  if (!confirm('省電力機能を無効化しますか？\n\n'
+      + '「非アクティブ時」を「何もしない」、「自動的に暗くする」と「スクリーンの電源を切る」を「しない」に設定します (すべてのプロファイル)。')) return;
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> 設定中...';
+  }
+  try {
+    const resp = await fetch('/api/apps/kde-power-saving', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable: true }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || (data.success ? '省電力機能を無効化しました。' : '設定に失敗しました。');
+    }
+    renderKdePowerSaving(data);
+    if (data.success) showStatus(data.message || '省電力機能を無効化しました', 'success');
   } catch (e) {
     if (statusEl) {
       statusEl.className = 'status-msg show error';

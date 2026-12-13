@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.4.0")
+app = FastAPI(title="cachy-UI", version="v.5.5.0")
 
 
 @app.middleware("http")
@@ -7869,6 +7869,141 @@ async def kde_screen_lock_disable(req: Request):
     if reconfig["returncode"] != 0:
         message += " KWin への即時反映はできませんでした。再ログイン後に反映されます。"
     return {"success": True, "message": message, **_kde_screen_lock_state()}
+
+
+# --- 初期設定: 省電力機能を無効化する (KDEシステム設定 > 電源管理) ---
+# 対象はいずれも ~/.config/powerdevilrc のプロファイル別設定で、対象プロファイルは
+# AC / Battery / LowBattery の全てに適用する:
+#   非アクティブ時      : [SuspendAndShutdown] AutoSuspendAction=0 (何もしない)
+#   自動的に暗くする    : [Display] DimDisplayWhenIdle=false (しない)
+#   スクリーンの電源を切る: [Display] TurnOffDisplayWhenIdle=false (しない)
+KDE_POWER_PROFILES = ("AC", "Battery", "LowBattery")
+
+
+def _power_bool_label(raw: str | None) -> str:
+    if raw is None:
+        return "未設定"
+    return "しない" if raw.strip().lower() in ("false", "0", "off", "no") else "する"
+
+
+def _kde_power_saving_state(powerdevilrc_path: str | None = None) -> dict:
+    """現在の省電力設定 (プロファイル別) を返す。"""
+    if powerdevilrc_path is None:
+        _username, home, _shell = get_primary_user()
+        powerdevilrc_path = os.path.join(home, ".config", "powerdevilrc")
+    sections = _parse_kconfig_sections(powerdevilrc_path)
+    profiles: dict[str, dict] = {}
+    for name in KDE_POWER_PROFILES:
+        display = sections.get((name, "Display"), {})
+        suspend = sections.get((name, "SuspendAndShutdown"), {})
+        profiles[name] = {
+            "dim_display": display.get("dimdisplaywhenidle"),
+            "turn_off_display": display.get("turnoffdisplaywhenidle"),
+            "auto_suspend_action": suspend.get("autosuspendaction"),
+        }
+
+    def _off(raw: str | None) -> bool:
+        return raw is not None and raw.strip().lower() in ("false", "0", "off", "no")
+
+    def _no_action(raw: str | None) -> bool:
+        return raw is not None and raw.strip() == "0"
+
+    enabled = all(
+        _off(p["dim_display"]) and _off(p["turn_off_display"]) and _no_action(p["auto_suspend_action"])
+        for p in profiles.values()
+    )
+    if enabled:
+        detail = ("すべてのプロファイル (AC/バッテリー/低バッテリー) で「自動的に暗くする」と"
+                  "「スクリーンの電源を切る」が「しない」、「非アクティブ時」が「何もしない」です")
+    else:
+        ac = profiles["AC"]
+        suspend_label = {"0": "何もしない", "1": "スリープ"}.get(
+            (ac["auto_suspend_action"] or "").strip(),
+            "未設定" if ac["auto_suspend_action"] is None else f"値{ac['auto_suspend_action']}")
+        detail = (f"現在 (AC): 非アクティブ時={suspend_label} / "
+                  f"自動的に暗くする={_power_bool_label(ac['dim_display'])} / "
+                  f"スクリーンの電源を切る={_power_bool_label(ac['turn_off_display'])}")
+    return {
+        "enabled": enabled,
+        "profiles": profiles,
+        "detail": detail,
+        "powerdevilrc": powerdevilrc_path,
+    }
+
+
+async def _disable_power_saving(username: str, home: str) -> dict:
+    """全プロファイルの省電力設定を無効化して powerdevil デーモンを再起動する。"""
+    found = _find_kwriteconfig()
+    if not found:
+        return {"returncode": 1, "stdout": "",
+                "stderr": "kwriteconfig6 / kwriteconfig5 が見つかりません (KDE 環境ではありません)"}
+    kwrite, _prefix = found
+    powerdevilrc = os.path.join(home, ".config", "powerdevilrc")
+    for profile in KDE_POWER_PROFILES:
+        arg_sets = [
+            ["--group", profile, "--group", "SuspendAndShutdown",
+             "--key", "AutoSuspendAction", "0"],
+            ["--group", profile, "--group", "Display",
+             "--key", "DimDisplayWhenIdle", "false"],
+            ["--group", profile, "--group", "Display",
+             "--key", "TurnOffDisplayWhenIdle", "false"],
+        ]
+        for args in arg_sets:
+            cmd = (
+                f"env HOME={shlex.quote(home)} {shlex.quote(kwrite)}"
+                f" --file {shlex.quote(powerdevilrc)}"
+                f" {' '.join(shlex.quote(a) for a in args)}"
+            )
+            r = await run_cmd(_as_user_cmd(username, cmd), timeout=15)
+            if r["returncode"] != 0:
+                return r
+    return {"returncode": 0, "stdout": "", "stderr": ""}
+
+
+async def _restart_powerdevil(username: str, home: str) -> dict:
+    """設定を即時反映するためプライマリユーザーの powerdevil を再起動する (best effort)。"""
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return {"returncode": -1, "stdout": "", "stderr": f"user not found: {username}"}
+    runtime = f"/run/user/{uid}"
+    env_prefix = (
+        f"env HOME={shlex.quote(home)} XDG_RUNTIME_DIR={shlex.quote(runtime)} "
+        f"DBUS_SESSION_BUS_ADDRESS={shlex.quote('unix:path=' + runtime + '/bus')} "
+    )
+    return await run_cmd(
+        _as_user_cmd(username, f"{env_prefix}systemctl --user restart plasma-powerdevil"),
+        timeout=20,
+    )
+
+
+@app.get("/api/apps/kde-power-saving")
+async def kde_power_saving_status():
+    """現在の省電力設定を返す。"""
+    return await asyncio.to_thread(_kde_power_saving_state)
+
+
+@app.post("/api/apps/kde-power-saving")
+async def kde_power_saving_disable(req: Request):
+    """非アクティブ時/自動的に暗くする/スクリーンの電源を切るを全て無効にする。"""
+    data = await _get_json(req)
+    if not _as_bool(data.get("enable", True)):
+        return {"success": False,
+                "message": "この項目は「省電力機能を無効化する」有効化のみ対応しています。"
+                           "省電力設定を戻す場合はPC上のKDEシステム設定で変更してください。",
+                **_kde_power_saving_state()}
+    username, home, _shell = get_primary_user()
+    r = await _disable_power_saving(username, home)
+    if r["returncode"] != 0:
+        err = (r["stderr"] or r["stdout"]).strip()[:500]
+        return {"success": False, "message": f"設定の書き込みに失敗しました: {err}",
+                **_kde_power_saving_state()}
+    restarted = await _restart_powerdevil(username, home)
+    message = ("省電力機能を無効化しました (「非アクティブ時」を「何もしない」,"
+               "「自動的に暗くする」と「スクリーンの電源を切る」を「しない」に設定しました)。")
+    if restarted["returncode"] != 0:
+        message += " powerdevil デーモンへの即時反映はできませんでした。再ログイン後に反映されます。"
+    return {"success": True, "message": message, **_kde_power_saving_state()}
 
 
 # 9. cachy-UI Fleet Management (Tailnet-wide bulk management)
