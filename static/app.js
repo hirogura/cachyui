@@ -4035,6 +4035,36 @@ async function setupOpenCodeSelfRdpScreen() {
   }
 }
 
+// --- Webアプリ: noVNC同時表示 (OpenCode とこのPCの画面の分割表示) ---
+// 画面は TigerVNC の w0vncserver (Wayland では Portal+PipeWire 経由、
+// wlroots 系では直接) が配信し、noVNC は cachy-UI と同一オリジンで中継する。
+// 初回は tigervnc の導入とユーザーサービス起動をバックエンドが行う。
+// 初回接続時はこのPCの画面に Portal の共有許可ダイアログが表示されるため、
+// 実機または SelfRDP で許可してもらう (許可は記憶され次回以降は不要)。
+async function setupOpenCodeNovncScreen() {
+  const el = document.getElementById('opencode-desktop-info');
+  if (el) {
+    el.className = 'status-msg show info';
+    el.textContent = 'noVNCの準備をしています（初回は tigervnc の導入を行います）...';
+  }
+  try {
+    const resp = await fetch('/api/opencode-desktop/novnc-setup', { method: 'POST' });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (!data.success) throw new Error(data.message || 'noVNCの準備に失敗しました');
+    const url = location.origin + '/static/novnc-screen.html';
+    if (el) {
+      el.className = 'status-msg show success';
+      el.innerHTML = escapeHtml(data.message || 'noVNC同時表示の準備ができました。')
+        + '<br><a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">noVNC同時表示ページを開く</a>'
+        + ' <code style="user-select:all;">' + escapeHtml(url) + '</code>';
+    }
+    window.open(url, '_blank');
+  } catch (e) {
+    showOpenCodeError(`noVNCの準備に失敗しました: ${e.message}`);
+  }
+}
+
 // --- Webアプリ: OpenCode Desktop のペアリングリンク / パスワード表示 ---
 // 表示中の値のうち、「コピー」ボタンを出したものだけを保持する (秘密情報は残さない)。
 let opencodeInfoCopyValue = null;

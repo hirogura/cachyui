@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.5.9.0**
+現在のバージョン: **v.6.0.0**
+
+## v.6.0.0 の主な変更点
+
+- 「アプリ/設定」の OpenCode Desktop カードに「SelfRDP同時表示」の左隣へ「noVNC同時表示」ボタンを追加しました。Wayland セッションでも noVNC による同時表示ができます (旧 x11vnc 方式は XWayland rootless の画面を取得できないため廃止されていましたが、今度は Wayland 対応の TigerVNC `w0vncserver` を使います。KDE/KWin では xdg-desktop-portal の ScreenCast/RemoteDesktop + PipeWire 経由で実画面を取得し、wlroots 系コンポジタではそのプロトコルを直接使います。`wayvnc` は wlroots 専用で KWin では使えないため採用していません。X11 セッションでは同パッケージの `x0vncserver` を使います)。「noVNC同時表示」を押すと、バックエンドが tigervnc の導入 (初回のみ)、VNC パスワードの自動生成 (`~/.config/cachyui-novnc/` に 0600 で保存)、プライマリユーザーのデスクトップセッションでのユーザーサービス (`cachyui-novnc`、127.0.0.1:5910 のみ待受) 起動を冪等に行い、分割ページ (`static/novnc-screen.html`、左 OpenCode + 右 noVNC) を別タブで開きます。noVNC 資産の配信と WebSocket 中継は cachy-UI (3355) が同一オリジンで行うため、新しい公開ポートは増やしません (websockify プロセスや Tailscale Serve の追加も不要です)。初回接続時はこのPCの画面に Portal の画面共有許可ダイアログが表示されるため、実機または SelfRDP で許可してください (`-RememberDisplayChoice Always` で restore token が保存され、次回以降はダイアログなしで自動接続されます)。
 
 ## v.5.9.0 の主な変更点
 
@@ -173,7 +177,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 | リモートデスクトップ | 同梱の [SelfRDP](https://github.com/hirogura/selfrdp.git) の IronRDP WASM クライアントを内蔵。この PC (127.0.0.1:3389) 専用で、ユーザー名・任意パスワード・解像度を指定して接続。表示は「縮小して全体表示」(既定) / 「ウィンドウに合わせる」 / 「原寸大」から選択。方式は自動判定、描画は軽量化固定。接続中は半角/全角・変換・無変換・Ctrl+Alt+Del・Win・Alt+Tab の特殊キーを送信可能。未導入時はターミナルでインストール (Devolutions Gateway のバイナリのみ公式リリースから取得) |
 | バックアップ/復元 | /iso 内の Clonezilla Live ISO からカーネルを取り出して Limine 起動する無人パーティションバックアップ・復元 (cachyos-clonezilla-auto 方式)。SourceForge から Clonezilla Live ISO を選択・ダウンロードして /iso に保存可能 |
 | Snapper | snapper スナップショットの一覧・作成・復元 (rollback)・削除、複数一括削除、設定 (保持数など) とサブボリュームの管理 |
-| アプリ/設定 | よく使うアプリ (日本語入力・Chrome・Edge・Thunderbird・LibreOffice・VLC・SSH・リモートデスクトップ) のチェック式一括インストールとデスクトップショートカット作成。日本語入力は同梱の `cachyos-mozcjp.sh` を実行。同梱 Ventoy-UI の導入、OpenCode Desktop の導入 (pacman + Tailscale Serve の HTTPS:3379 でテールネット内のみ公開。起動時・定期的な生存チェックと「開く」時の自動再起動で、cachy-UI 再起動後も再起動ボタンなしで復旧) とペアリングリンク・パスワード表示、最小化で起動する設定、SelfRDP同時表示 (OpenCode (左) + このPCの画面 (右・SelfRDP) の分割ページを開く。未導入時は「リモート操作」タブへの案内を表示)、DeepAI Code の導入 (AUR `deepai-code-bin` を paru で導入し、このPCのデスクトップセッションで起動。画面は実機 / SelfRDP で確認)、初期設定 (KDEシステム設定のアニメーションのデスクトップアニメーションを kwinrc で一括無効化する項目。「適用」を押すとすべてのプルダウンを「なし」にしチェックボックスをすべてOffにする。現在のユーザーで自動ログインする項目)、ノートPCの蓋閉じスリープ抑止、pacman ロックファイル削除、旧 simdjson への切り戻し |
+| アプリ/設定 | よく使うアプリ (日本語入力・Chrome・Edge・Thunderbird・LibreOffice・VLC・SSH・リモートデスクトップ) のチェック式一括インストールとデスクトップショートカット作成。日本語入力は同梱の `cachyos-mozcjp.sh` を実行。同梱 Ventoy-UI の導入、OpenCode Desktop の導入 (pacman + Tailscale Serve の HTTPS:3379 でテールネット内のみ公開。起動時・定期的な生存チェックと「開く」時の自動再起動で、cachy-UI 再起動後も再起動ボタンなしで復旧) とペアリングリンク・パスワード表示、最小化で起動する設定、noVNC同時表示 (OpenCode (左) + このPCの画面 (右・noVNC) の分割ページを開く。Wayland では TigerVNC w0vncserver が Portal+PipeWire 経由で配信し、初回のみ画面共有許可ダイアログの承認が必要)、SelfRDP同時表示 (OpenCode (左) + このPCの画面 (右・SelfRDP) の分割ページを開く。未導入時は「リモート操作」タブへの案内を表示)、DeepAI Code の導入 (AUR `deepai-code-bin` を paru で導入し、このPCのデスクトップセッションで起動。画面は実機 / SelfRDP で確認)、初期設定 (KDEシステム設定のアニメーションのデスクトップアニメーションを kwinrc で一括無効化する項目。「適用」を押すとすべてのプルダウンを「なし」にしチェックボックスをすべてOffにする。現在のユーザーで自動ログインする項目)、ノートPCの蓋閉じスリープ抑止、pacman ロックファイル削除、旧 simdjson への切り戻し |
 | スピードテスト | Ookla 公式 Speedtest CLI のインストールと、日本のサーバーでの回線速度計測 (下り/上り・Ping・ジッタ・パケットロス・結果 URL を表示) |
 | cachy-UI一括管理 | Tailnet内で稼働中のcachy-UI (3355) を自動検出して一覧表示。ピン留めしたサーバーをページ上部に固定表示し、更新間隔 (5秒〜1分) やタブ非表示時の更新停止を設定可能。ホスト名クリックで新しいタブで開く |
 | システム操作 | cachy-UIの再起動・アップデート、PC本体の再起動・シャットダウン |

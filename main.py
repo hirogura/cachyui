@@ -16,6 +16,7 @@ import platform
 import pty
 import pwd
 import re
+import secrets
 import select
 import shlex
 import shutil
@@ -50,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.9.0")
+app = FastAPI(title="cachy-UI", version="v.6.0.0")
 
 
 @app.middleware("http")
@@ -3855,6 +3856,323 @@ async def opencode_headless_script():
     except (OSError, KeyError) as e:
         return {"success": False, "message": f"設定スクリプトを配置できませんでした: {e}"}
     return {"success": True, "path": dest}
+
+
+# --- OpenCode Desktop: noVNC同時表示 (Wayland対応 VNC サーバー) ---
+# 旧方式の x11vnc は XWayland (rootless) の画面を取得できないため Wayland では
+# 使えず、wayvnc も wlroots 専用で KDE/KWin では使えない。代わりに TigerVNC の
+# w0vncserver を使う。KWin では xdg-desktop-portal (ScreenCast/RemoteDesktop) +
+# PipeWire 経由で実画面を取得し、wlroots 系ではコンポジタのプロトコルを直接使う。
+# X11 セッションでは同パッケージの x0vncserver を使う。
+# VNC サーバーは 127.0.0.1:5910 のみに待受し、ブラウザへの中継は websockify を
+# 起たずに cachy-UI (3355) が同一オリジンで WebSocket<->TCP を中継するため、
+# 新しい公開ポートは作らない。初回接続時のみ Portal の共有許可ダイアログが
+# このPCの画面に表示される (w0vncserver の RememberDisplayChoice=Always で
+# restore token が ~/.local/state/tigervnc/restoretoken に保存され、
+# 次回以降はダイアログなしで接続できる)。
+OPENCODE_NOVNC_PREFIX = "/novnc-desktop"
+OPENCODE_NOVNC_VNC_PORT = int(os.environ.get("OPENCODE_NOVNC_PORT", "5910"))
+OPENCODE_NOVNC_UNIT = "cachyui-novnc.service"
+
+
+def _opencode_novnc_asset_dir() -> Path:
+    """同梱 noVNC 資産のディレクトリを解決する (旧配置先も許容)。"""
+    for candidate in (
+        BASE_DIR / "vmmanager" / "novnc",
+        VMMANAGER_DIR / "novnc",
+        Path("/usr/share/novnc"),
+    ):
+        if (candidate / "vnc.html").is_file():
+            return candidate
+    return BASE_DIR / "vmmanager" / "novnc"
+
+
+def _opencode_novnc_config_dir(home: str) -> Path:
+    return Path(home) / ".config" / "cachyui-novnc"
+
+
+def _write_private_file(path: Path, data: bytes, username: str) -> None:
+    """0600 で書き込み、所有者をプライマリユーザーに戻す。"""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+    os.chmod(path, 0o600)
+    _chown_user(str(path), username)
+
+
+def _ensure_opencode_novnc_password(username: str, home: str) -> str:
+    """VNC パスワード (平文と vncpasswd 形式) を用意して平文を返す (同期処理)。
+
+    平文は分割ページ (同一オリジン) から noVNC のフラグメント経由で
+    渡すために 0600 で保持する。vncpasswd 形式は w0vncserver が読む。
+    """
+    config_dir = _opencode_novnc_config_dir(home)
+    config_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(config_dir, 0o700)
+    _chown_user(str(config_dir), username)
+    plain_path = config_dir / "vnc-password"
+    passwd_path = config_dir / "vncpasswd"
+    password = ""
+    if plain_path.is_file():
+        password = plain_path.read_text(encoding="utf-8", errors="replace").strip()
+    regenerated = not password
+    if regenerated:
+        alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        password = "".join(secrets.choice(alphabet) for _ in range(16))
+        _write_private_file(plain_path, (password + "\n").encode(), username)
+    if regenerated or not passwd_path.is_file() or passwd_path.stat().st_size == 0:
+        vncpasswd = shutil.which("vncpasswd") or "/usr/sbin/vncpasswd"
+        proc = subprocess.run(
+            [vncpasswd, "-f"], input=(password + "\n").encode("utf-8"),
+            capture_output=True, timeout=10,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            detail = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
+            raise OSError(f"vncpasswd によるパスワードファイル生成に失敗しました: {detail}")
+        _write_private_file(passwd_path, proc.stdout, username)
+    logging.info("OpenCode noVNC password file ready at %s", passwd_path)
+    return password
+
+
+def _read_opencode_novnc_password(home: str) -> str:
+    """保存済み VNC パスワード平文を読む (無ければ空文字列)。"""
+    plain_path = _opencode_novnc_config_dir(home) / "vnc-password"
+    try:
+        return plain_path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def _opencode_novnc_port_listening(port: int) -> bool:
+    """VNC ポートが待受しているか (接続してすぐ閉じる。認証は行わない)。"""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+@app.get("/api/opencode-desktop/novnc-password")
+async def opencode_desktop_novnc_password():
+    """分割ページが noVNC へ自動入力するための VNC パスワードを返す。
+
+    OpenCode パスワード表示と同様に cachy-UI (Tailscale 内 HTTPS) からのみ
+    アクセスできる前提。パスワード自体は URL には載せず、ページ側が
+    フラグメント (#password=...) 経由で noVNC に渡す。
+    """
+    _username, home, _shell = get_primary_user()
+    password = await asyncio.to_thread(_read_opencode_novnc_password, home)
+    if not password:
+        return {"success": False, "message": "VNCパスワードがまだありません。「noVNC同時表示」を押して準備してください。"}
+    return {"success": True, "password": password}
+
+
+@app.post("/api/opencode-desktop/novnc-setup")
+async def opencode_desktop_novnc_setup():
+    """Wayland対応 VNC サーバー (w0vncserver) をプライマリユーザーの
+    デスクトップセッションで起動し、noVNC 同時表示の準備を整える。"""
+    username, home, _shell = get_primary_user()
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return {"success": False, "message": f"ユーザー {username} が見つかりません。"}
+    if username == "root" or uid < 1000:
+        return {"success": False,
+                "message": "ログインユーザーを特定できませんでした。"
+                           "root ではデスクトップの VNC サーバーを起動しないため中止します。"}
+    session_env = _detect_desktop_session(uid)
+    if not session_env:
+        return {"success": False,
+                "message": "デスクトップセッションが見つかりませんでした。"
+                           "このPCにログイン中のデスクトップがないと画面を配信できません。"
+                           "デスクトップにログインしてから再度お試しください。"}
+    is_wayland = bool(session_env.get("WAYLAND_DISPLAY"))
+    if not is_wayland and not session_env.get("DISPLAY"):
+        return {"success": False,
+                "message": "画面を取得できるセッション (Wayland / X11) が見つかりませんでした。"}
+
+    q = await run_cmd("pacman -Q tigervnc 2>/dev/null", timeout=10)
+    if q["returncode"] != 0:
+        r = await run_cmd(_sudo("pacman -S --noconfirm --needed tigervnc"),
+                          timeout=900, stdin_data="")
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-300:]
+            return {"success": False,
+                    "message": "TigerVNC (w0vncserver) の導入に失敗しました。"
+                               + (f" ({detail})" if detail else "")}
+    binary = shutil.which("w0vncserver" if is_wayland else "x0vncserver")
+    if not binary:
+        binary = "/usr/sbin/w0vncserver" if is_wayland else "/usr/sbin/x0vncserver"
+    server_name = "w0vncserver" if is_wayland else "x0vncserver"
+
+    try:
+        await asyncio.to_thread(_ensure_opencode_novnc_password, username, home)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"success": False, "message": f"VNCパスワードの準備に失敗しました: {e}"}
+    passwd_path = str(_opencode_novnc_config_dir(home) / "vncpasswd")
+
+    env_args = [f"HOME={home}"] + [
+        f"{key}={value}" for key, value in sorted(session_env.items())
+    ]
+    env_prefix = " ".join(shlex.quote(arg) for arg in env_args)
+
+    def _user_unit_cmd(action: str) -> str:
+        return _as_user_cmd(
+            username, f"env {env_prefix} systemctl --user {action}")
+
+    active = await run_cmd(
+        _user_unit_cmd(f"is-active {OPENCODE_NOVNC_UNIT} 2>/dev/null"), timeout=15)
+    if active["stdout"].strip() != "active":
+        # 前回の残骸があれば片付ける (env は各コマンドに必要なので個別に実行する)
+        await run_cmd(
+            _user_unit_cmd(f"stop {OPENCODE_NOVNC_UNIT} 2>/dev/null; true"),
+            timeout=20)
+        await run_cmd(
+            _user_unit_cmd(f"reset-failed {OPENCODE_NOVNC_UNIT} 2>/dev/null; true"),
+            timeout=20)
+        args = [
+            binary,
+            "-localhost", "1",
+            "-rfbport", str(OPENCODE_NOVNC_VNC_PORT),
+            "-rfbauth", passwd_path,
+            "-SecurityTypes", "VncAuth",
+            "-desktop", "cachy-ui-desktop",
+        ]
+        if is_wayland:
+            # 共有ダイアログの許可を記憶させ、2回目以降は自動接続にする
+            args += ["-RememberDisplayChoice", "Always"]
+        setenv_args = " ".join(
+            shlex.quote(f"--setenv={arg}") for arg in env_args)
+        cmdline = " ".join(shlex.quote(arg) for arg in args)
+        # systemd-run 自体がユーザーセッションバスに接続するため env_prefix を付ける
+        # (ユニットへ渡す環境は --setenv でも指定する)。
+        start_cmd = (
+            f"env {env_prefix} systemd-run --user "
+            f"--unit={OPENCODE_NOVNC_UNIT} --collect "
+            f"--property=Restart=on-failure --property=RestartSec=3 "
+            f"{setenv_args} {cmdline}"
+        )
+        r = await run_cmd(_as_user_cmd(username, start_cmd), timeout=30,
+                          extra_env={"HOME": home})
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-300:]
+            return {"success": False,
+                    "message": f"{server_name} の起動に失敗しました。"
+                               + (f" ({detail})" if detail else "")}
+
+    listening = False
+    for _ in range(20):
+        if await asyncio.to_thread(
+                _opencode_novnc_port_listening, OPENCODE_NOVNC_VNC_PORT):
+            listening = True
+            break
+        await asyncio.sleep(0.5)
+    if not listening:
+        return {"success": False,
+                "message": f"{server_name} が起動しませんでした。"
+                           f"`journalctl --user -u {OPENCODE_NOVNC_UNIT}` でログを確認してください。"}
+
+    session_type = "wayland" if is_wayland else "x11"
+    token_path = Path(home) / ".local" / "state" / "tigervnc" / "restoretoken"
+    first_time = bool(is_wayland and not token_path.is_file())
+    message = "noVNC同時表示の準備ができました。"
+    if first_time:
+        message += (" 初回接続時は、このPCの画面に画面共有の許可ダイアログが"
+                    "表示されます。実機または SelfRDP で許可してください"
+                    "（一度許可すれば記憶され、次回以降はダイアログなしで接続できます）。")
+    return {"success": True, "message": message,
+            "session_type": session_type, "first_time": first_time,
+            "port": OPENCODE_NOVNC_VNC_PORT}
+
+
+@app.websocket(OPENCODE_NOVNC_PREFIX + "/websockify")
+async def opencode_novnc_websockify(websocket: WebSocket):
+    """noVNC の WebSocket をローカル VNC (127.0.0.1:5910) の TCP へ中継する。
+
+    websockify プロセスは立てず、cachy-UI が同一オリジンで中継する
+    (VM Manager の websockify 中継と同じ方式。サブプロトコルも揃える)。
+    """
+    offered = [
+        p.strip() for p in websocket.headers.get("sec-websocket-protocol", "").split(",")
+    ]
+    subprotocol = "binary" if "binary" in offered else None
+    await websocket.accept(subprotocol=subprotocol)
+    writer = None
+    try:
+        reader, writer = await asyncio.open_connection(
+            "127.0.0.1", OPENCODE_NOVNC_VNC_PORT)
+
+        async def ws_to_tcp():
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                data = message.get("bytes")
+                if data is not None:
+                    writer.write(data)
+                    await writer.drain()
+                elif message.get("text") is not None:
+                    writer.write(message["text"].encode("utf-8"))
+                    await writer.drain()
+
+        async def tcp_to_ws():
+            while True:
+                data = await reader.read(65536)
+                if not data:
+                    break
+                await websocket.send_bytes(data)
+
+        tasks = [asyncio.create_task(ws_to_tcp()),
+                 asyncio.create_task(tcp_to_ws())]
+        _done, pending = await asyncio.wait(
+            tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+    except Exception as exc:
+        logging.info("OpenCode noVNC relay closed: %s", exc)
+    finally:
+        if writer is not None:
+            try:
+                writer.close()
+            except Exception:
+                pass
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+
+
+@app.get(OPENCODE_NOVNC_PREFIX + "/{asset_path:path}")
+async def opencode_novnc_asset(asset_path: str):
+    """同梱 noVNC 資産を cachy-UI と同一オリジンで配信する。"""
+    if not asset_path:
+        return RedirectResponse(url=f"{OPENCODE_NOVNC_PREFIX}/vnc.html")
+    base = _opencode_novnc_asset_dir().resolve()
+    target = (base / asset_path).resolve()
+    if target != base and base not in target.parents:
+        raise HTTPException(status_code=404, detail="invalid asset path")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="asset not found")
+    suffix = target.suffix.lower()
+    media_type = {
+        ".html": "text/html",
+        ".js": "text/javascript",
+        ".json": "application/json",
+        ".css": "text/css",
+        ".svg": "image/svg+xml",
+        ".png": "image/png",
+        ".ico": "image/x-icon",
+        ".mp3": "audio/mpeg",
+        ".ttf": "font/ttf",
+    }.get(suffix) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    return FileResponse(
+        target, media_type=media_type,
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
 
 
 # ============================================================
