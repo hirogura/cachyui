@@ -71,7 +71,8 @@
   async function loadRight() {
     // VNC パスワードは URL のクエリ (サーバーログに残る) ではなくフラグメントで渡す。
     // 取得できない場合は noVNC 側がパスワード入力を求める。
-    var hash = "autoconnect=true&resize=remote";
+    // スケーリングはリモート側の解像度を変えない「ローカルでスケーリング」を既定にする
+    var hash = "autoconnect=true&resize=scale";
     try {
       var resp = await fetch("/api/opencode-desktop/novnc-password");
       var data = await resp.json().catch(function () { return {}; });
