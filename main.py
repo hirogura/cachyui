@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.7.2")
+app = FastAPI(title="cachy-UI", version="v.5.8.0")
 
 
 @app.middleware("http")
@@ -7615,6 +7615,235 @@ async def kde_desktop_animation_set(req: Request):
     if reconfig["returncode"] != 0:
         message += " KWin への即時反映はできませんでした。再ログイン後に反映されます。"
     return {"success": True, "message": message, **_kde_animation_state()}
+
+
+# --- 初期設定: 自動ログイン (KDEシステム設定 > ログイン画面) ---
+# ディスプレイマネージャの [Autologin] User=<ユーザー名> / Session=<セッションID> で
+# 起動時に自動ログインする。Plasma Login Manager (plasma-login-manager) では
+# /etc/plasmalogin.conf、SDDM では /etc/sddm.conf で、形式とキーは同じ。
+# KConfig の優先順位は 本体ファイル > conf.d のドロップイン > /usr/lib のシステム既定。
+# Session が実在しないセッションを指すとデーモンは自動ログインせずログイン画面を出すため、
+# 有効なセッションを満たす場合のみ「有効」とし、書く時も有効な Session を確保する。
+# Relogin (ログアウト後の再ログイン) は触らず既定のままにする。
+def _autologin_dm_config(config_path: str | None = None) -> tuple[str, str, str, str] | None:
+    """(DM名, 本体設定ファイル, conf.d, システム既定conf.d) を返す。未対応環境なら None。"""
+    if config_path is not None:
+        name = ("Plasma Login Manager" if "plasmalogin" in os.path.basename(config_path)
+                else "SDDM")
+        return name, config_path, config_path + ".d", ""
+    if shutil.which("plasmalogin") or os.path.exists("/usr/lib/systemd/system/plasmalogin.service"):
+        return ("Plasma Login Manager", "/etc/plasmalogin.conf",
+                "/etc/plasmalogin.conf.d", "/usr/lib/plasmalogin/plasmalogin.conf.d")
+    if shutil.which("sddm") or os.path.exists("/usr/lib/systemd/system/sddm.service"):
+        return ("SDDM", "/etc/sddm.conf", "/etc/sddm.conf.d", "/usr/lib/sddm/sddm.conf.d")
+    return None
+
+
+def _autologin_session_ids() -> list[str]:
+    """カタログにあるセッションID (wayland-sessions / xsessions の .desktop の基名)。"""
+    ids: list[str] = []
+    for directory in ("/usr/share/wayland-sessions", "/usr/share/xsessions",
+                      "/usr/local/share/wayland-sessions", "/usr/local/share/xsessions"):
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            continue
+        for name in names:
+            if name.endswith(".desktop"):
+                session_id = name[:-len(".desktop")]
+                if session_id and session_id not in ids:
+                    ids.append(session_id)
+    return ids
+
+
+def _autologin_default_session(session_ids: list[str]) -> str:
+    """自動ログインに使うセッションIDの既定 (plasma を優先し、なければ先頭)。"""
+    if "plasma" in session_ids:
+        return "plasma"
+    return session_ids[0] if session_ids else ""
+
+
+def _autologin_effective_values(main_path: str, confd_dir: str,
+                                system_confd_dir: str) -> dict[str, str]:
+    """本体 > conf.d > システム既定 の優先順位で [Autologin] の値を読む。"""
+    values: dict[str, str] = {}
+
+    def absorb(path: str) -> None:
+        section = _parse_kconfig_sections(path).get(("Autologin",), {})
+        for key in ("user", "session", "relogin"):
+            if key in section:
+                values[key] = section[key].strip()
+
+    def absorb_dir(directory: str) -> None:
+        if directory:
+            for path in sorted(glob.glob(os.path.join(directory, "*.conf"))):
+                absorb(path)
+
+    absorb_dir(system_confd_dir)
+    absorb_dir(confd_dir)
+    absorb(main_path)
+    return values
+
+
+def _kde_autologin_state(config_path: str | None = None) -> dict:
+    """現在の自動ログイン設定 (対象ユーザーとセッション) を返す。"""
+    username, _home, _shell = get_primary_user()
+    dm = _autologin_dm_config(config_path)
+    if dm is None:
+        return {
+            "enabled": False,
+            "dm": "",
+            "user": "",
+            "session": "",
+            "session_valid": False,
+            "relogin": False,
+            "config_file": "",
+            "detail": ("対応するディスプレイマネージャ (Plasma Login Manager / SDDM) が"
+                       "見つかりませんでした"),
+        }
+    dm_name, main_path, confd_dir, system_confd_dir = dm
+    values = _autologin_effective_values(main_path, confd_dir, system_confd_dir)
+    user = values.get("user", "")
+    session = values.get("session", "")
+    relogin = values.get("relogin", "").strip().lower() in ("true", "1", "on", "yes")
+    session_valid = session in _autologin_session_ids()
+    enabled = user == username and session_valid
+    if enabled:
+        detail = f"起動時に {username} で自動ログインします (セッション: {session})"
+    elif user == username:
+        detail = (f"{username} が自動ログインの対象ですが、セッション "
+                  f"{session or '未設定'} が見つかりません "
+                  "(「有効」を押すと有効なセッションに直します)")
+    elif user:
+        detail = f"自動ログインの対象は {user} です (現在のユーザー {username} ではありません)"
+    else:
+        detail = "自動ログインは設定されていません"
+    return {
+        "enabled": enabled,
+        "dm": dm_name,
+        "user": user,
+        "session": session,
+        "session_valid": session_valid,
+        "relogin": relogin,
+        "config_file": main_path,
+        "detail": detail,
+    }
+
+
+def _set_autologin_values(text: str, updates: dict[str, str]) -> str:
+    """設定テキストの [Autologin] セクションで指定キーを置き換える (他はそのまま残す)。"""
+    out: list[str] = []
+    seen: set[str] = set()
+    in_autologin = False
+    autologin_found = False
+    section_closed = False
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if in_autologin and not section_closed:
+                for key in updates:
+                    if key not in seen:
+                        out.append(f"{key}={updates[key]}")
+                        seen.add(key)
+                section_closed = True
+            in_autologin = stripped[1:-1] == "Autologin"
+            autologin_found = autologin_found or in_autologin
+            out.append(raw)
+            continue
+        if in_autologin and "=" in raw:
+            key = raw.partition("=")[0].strip().lower()
+            match = next((k for k in updates if k.lower() == key), None)
+            if match is not None:
+                if match in seen:  # 重複キーは落として新しい値を1つにする
+                    continue
+                seen.add(match)
+                out.append(f"{match}={updates[match]}")
+                continue
+        out.append(raw)
+    if not autologin_found:
+        if out and out[-1].strip():
+            out.append("")
+        out.append("[Autologin]")
+        for key in updates:
+            out.append(f"{key}={updates[key]}")
+    elif not section_closed:
+        for key in updates:
+            if key not in seen:
+                out.append(f"{key}={updates[key]}")
+    return "\n".join(out) + "\n" if out else ""
+
+
+def _apply_autologin(username: str, config_path: str, session_id: str) -> None:
+    """本体設定ファイルの [Autologin] User/Session を書き換える (同ディレクトリへ原子的に置換)。"""
+    try:
+        with open(config_path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        mode = os.stat(config_path).st_mode & 0o7777
+    except OSError:
+        text, mode = "", 0o644
+    new_text = _set_autologin_values(text, {"User": username, "Session": session_id})
+    directory = os.path.dirname(config_path) or "."
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".autologin-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(new_text)
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, config_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+@app.get("/api/apps/kde-autologin")
+async def kde_autologin_status():
+    """現在の自動ログイン設定を返す。"""
+    return await asyncio.to_thread(_kde_autologin_state)
+
+
+@app.post("/api/apps/kde-autologin")
+async def kde_autologin_enable(req: Request):
+    """起動時に現在のユーザーで自動ログインするよう [Autologin] User/Session を設定する。"""
+    data = await _get_json(req)
+    if not _as_bool(data.get("enable", True)):
+        return {"success": False,
+                "message": "この項目は「自動ログイン」有効化のみ対応しています。"
+                           "自動ログインを解除する場合はPC上のKDEシステム設定で変更してください。",
+                **_kde_autologin_state()}
+    dm = _autologin_dm_config()
+    if dm is None:
+        return {"success": False,
+                "message": "対応するディスプレイマネージャ (Plasma Login Manager / SDDM) が"
+                           "見つかりませんでした。",
+                **_kde_autologin_state()}
+    _dm_name, config_path, _confd_dir, _system_confd_dir = dm
+    username, _home, _shell = get_primary_user()
+    current = _kde_autologin_state(config_path)
+    session_id = (current["session"] if current["session_valid"]
+                  else _autologin_default_session(_autologin_session_ids()))
+    if not session_id:
+        return {"success": False,
+                "message": "有効なデスクトップセッションが見つかりませんでした"
+                           " (/usr/share/wayland-sessions 等を確認してください)。",
+                **current}
+    try:
+        await asyncio.to_thread(_apply_autologin, username, config_path, session_id)
+    except OSError as e:
+        return {"success": False, "message": f"設定の書き込みに失敗しました: {e}",
+                **_kde_autologin_state(config_path)}
+    state = _kde_autologin_state(config_path)
+    if not state["enabled"]:
+        return {"success": False,
+                "message": "自動ログインを設定できませんでした"
+                           " (書き込み後も自動ログインが有効になっていません)。"
+                           "KDEシステム設定のログイン画面で確認してください。",
+                **state}
+    return {"success": True,
+            "message": f"自動ログインを設定しました (次回の起動時から {username} で"
+                       f"自動ログインします)。",
+            **state}
 
 
 # --- 初期設定: 壁紙をBingにする (KDEシステム設定 > 壁紙) ---

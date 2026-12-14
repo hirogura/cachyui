@@ -3576,6 +3576,7 @@ async function loadAppsPage() {
   await loadAppsShortcuts();
   await loadKdeBingWallpaper();
   await loadKdeDesktopAnimation();
+  await loadKdeAutologin();
   await loadKdeScreenLock();
   await loadKdePowerSaving();
   await loadKdeDesktopSession();
@@ -5149,6 +5150,73 @@ async function applyKdeDesktopAnimation() {
   if (!confirm('デスクトップアニメーションを一括無効化しますか？\n\n'
       + 'すべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにします (KDEシステム設定 > アニメーション と同じ設定を ~/.config/kwinrc に書き込みます)。')) return;
   await postKdeDesktopAnimation({ disable_all: true }, 'デスクトップアニメーションを一括無効化しました。');
+}
+
+// --- 初期設定: 自動ログイン (KDEシステム設定 > ログイン画面) ---
+async function loadKdeAutologin() {
+  const badgeEl = document.getElementById('kde-autologin-badge');
+  const detailEl = document.getElementById('kde-autologin-detail');
+  const statusEl = document.getElementById('kde-autologin-status');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  if (detailEl) detailEl.textContent = '';
+  try {
+    const resp = await fetch('/api/apps/kde-autologin');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderKdeAutologin(data);
+  } catch (e) {
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `状態取得エラー: ${e.message}`;
+    }
+  }
+}
+
+function renderKdeAutologin(data) {
+  const badgeEl = document.getElementById('kde-autologin-badge');
+  const detailEl = document.getElementById('kde-autologin-detail');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = data.enabled
+    ? '<span class="badge badge-active">有効</span>'
+    : '<span class="badge badge-other">無効</span>';
+  if (detailEl) detailEl.textContent = data.detail || '';
+}
+
+async function enableKdeAutologin() {
+  const statusEl = document.getElementById('kde-autologin-status');
+  const btn = document.getElementById('btn-kde-autologin-enable');
+  if (!confirm('自動ログインを有効にしますか？\n\n'
+      + '次回の起動時から、パスワードなしで現在のユーザーで自動ログインします。\n'
+      + 'なお、KDEウォレットは自動でアンロックされないため、ログイン時にアンロックを求められる場合があります。')) return;
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> 設定中...';
+  }
+  try {
+    const resp = await fetch('/api/apps/kde-autologin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable: true }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || (data.success ? '自動ログインを設定しました。' : '設定に失敗しました。');
+    }
+    renderKdeAutologin(data);
+    if (data.success) showStatus(data.message || '自動ログインを設定しました', 'success');
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 // --- cachy-UI Fleet (一括管理) ---
