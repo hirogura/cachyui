@@ -3581,6 +3581,7 @@ async function loadAppsPage() {
   await loadKdePowerSaving();
   await loadKdeDesktopSession();
   await loadKdePsdBpftune();
+  await loadOpenCodeDesktopMinimize();
   await loadVentoyUI();
   await loadDeepAICode();
   await loadSpeedtestStatus();
@@ -3910,6 +3911,51 @@ async function installOpenCodeHeadlessBrowser() {
     installCmd,
     'ヘッドレスブラウザのインストールをターミナルで実行します。完了まで待ってください。'
   );
+}
+
+// --- Webアプリ: OpenCode Desktop を最小化で起動する ---
+async function loadOpenCodeDesktopMinimize() {
+  const checkbox = document.getElementById('opencode-desktop-minimize-start');
+  const detailEl = document.getElementById('opencode-desktop-minimize-detail');
+  if (!checkbox) return;
+  try {
+    const resp = await fetch('/api/opencode-desktop/minimize-start');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    checkbox.checked = !!data.enabled;
+    if (detailEl) detailEl.textContent = data.detail || '';
+  } catch (e) {
+    checkbox.disabled = true;
+    if (detailEl) detailEl.textContent = `状態取得エラー: ${e.message}`;
+  }
+}
+
+async function toggleOpenCodeDesktopMinimize(checkbox) {
+  const detailEl = document.getElementById('opencode-desktop-minimize-detail');
+  const requested = checkbox.checked;
+  checkbox.disabled = true;
+  try {
+    const resp = await fetch('/api/opencode-desktop/minimize-start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: requested }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (!data.success) throw new Error(data.message || '設定に失敗しました');
+    checkbox.checked = !!data.enabled;
+    if (detailEl) detailEl.textContent = data.detail || '';
+    const el = document.getElementById('opencode-desktop-info');
+    if (el) {
+      el.className = 'status-msg show success';
+      el.textContent = data.message || '';
+    }
+  } catch (e) {
+    checkbox.checked = !requested;
+    showOpenCodeError(`最小化で起動の設定に失敗しました: ${e.message}`);
+  } finally {
+    checkbox.disabled = false;
+  }
 }
 
 // --- Webアプリ: OpenCode Desktop を開く / サービスを再起動 ---

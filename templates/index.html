@@ -17,7 +17,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
       </div>
       <div class="logo-info">
-        <span class="logo-text">cachy-UI<span class="logo-version">v.5.8.0</span></span>
+        <span class="logo-text">cachy-UI<span class="logo-version">v.5.9.0</span></span>
         <span class="logo-hostname" id="sidebar-hostname">...</span>
       </div>
     </div>
@@ -980,6 +980,7 @@
             <div class="muted" style="font-size:0.78rem;">pacman でインストールし、Tailscale Serve の HTTPS 3379 番でテールネット内のみ公開します。LAN・HTTP には公開しません。接続 URL は <code>https://&lt;ホスト名&gt;.ts.net:3379/</code> です。</div>
             <div class="muted" style="font-size:0.78rem;">Basic認証のユーザー名は <code>opencode</code> 固定です。パスワードは「パスワードを確認」で表示できます (秘密情報なので共有しないでください)。</div>
             <div class="muted" style="font-size:0.78rem;">「SelfRDP同時表示」を押すと、OpenCode (左) + このPCの画面 (右・SelfRDP) の分割ページを別タブで開きます。先に「リモート操作」タブで SelfRDP を導入し、RDP サーバー (krdp) がこの PC で待受している必要があります。Wayland セッションでも利用できます。</div>
+            <div class="muted" style="font-size:0.78rem;">ログイン時の自動起動などで起動したウィンドウを前面に出さないようにするには、下の「最小化で起動する」にチェックを入れてください（KWinのウィンドウルールで設定します）。最小化したウィンドウはタスクバーから通常どおり復元できます。</div>
           </div>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:0.5rem;flex-wrap:wrap;">
@@ -991,6 +992,13 @@
           <button class="btn btn-secondary" id="btn-opencode-desktop-password" onclick="showOpenCodePassword()">パスワードを確認</button>
           <button class="btn btn-secondary" id="btn-opencode-desktop-hide" onclick="hideOpenCodeInfo()">非表示</button>
           <button class="btn btn-secondary" id="btn-opencode-headless-install" onclick="installOpenCodeHeadlessBrowser()">ヘッドレスブラウザインストール</button>
+        </div>
+        <div style="margin-top:0.5rem;">
+          <label style="display:flex;align-items:center;gap:0.45rem;cursor:pointer;">
+            <input type="checkbox" id="opencode-desktop-minimize-start" onchange="toggleOpenCodeDesktopMinimize(this)">
+            <span>最小化で起動する</span>
+          </label>
+          <div class="muted" id="opencode-desktop-minimize-detail" style="font-size:0.78rem;"></div>
         </div>
         <div id="opencode-desktop-info" class="status-msg" style="margin-top:0.5rem;margin-bottom:0;word-break:break-all;font-size:0.8rem;"></div>
       </div>
@@ -1185,6 +1193,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=81"></script>
+  <script src="/static/app.js?v=82"></script>
 </body>
 </html>

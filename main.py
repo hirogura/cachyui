@@ -50,7 +50,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.5.8.0")
+app = FastAPI(title="cachy-UI", version="v.5.9.0")
 
 
 @app.middleware("http")
@@ -3650,6 +3650,187 @@ async def opencode_desktop_restart():
         if not healthy:
             message += " (まだ応答がありません。しばらく待ってから「開く」を試してください)"
         return {"success": True, "message": message, "output": res.get("output", ""), "healthy": healthy}
+
+
+# --- OpenCode Desktop: 最小化で起動する (KWin ウィンドウルール) ---
+# アプリ側に最小化起動のオプションは無く、現在の kstart にも最小化オプションが無いため、
+# KWin のウィンドウルールで OpenCode のウィンドウ (wmclass: ai.opencode.desktop) を
+# 起動時に最小化する。minimizerule=3 (Apply) は新規ウィンドウの初回マッピング時だけ
+# 適用され、既存ウィンドウには影響せず、起動後はタスクバーから通常どおり復元できる
+# (~/.config/kwinrulesrc)。5 (ApplyNow) は適用した時点でルール自体が消費されて
+# 消えてしまうため使わない。
+OPENCODE_DESKTOP_MINIMIZE_RULE_ID = str(
+    uuid.uuid5(uuid.NAMESPACE_URL, "cachyui:opencode-desktop-minimized-start"))
+OPENCODE_DESKTOP_WMCLASS = "ai.opencode.desktop"
+
+
+def _opencode_minimize_rule_lines() -> list[str]:
+    return [
+        f"[{OPENCODE_DESKTOP_MINIMIZE_RULE_ID}]",
+        "Description=cachy-UI: OpenCode Desktop minimized on start",
+        "Enabled=true",
+        f"wmclass={OPENCODE_DESKTOP_WMCLASS}",
+        "wmclassmatch=2",
+        "wmclasscomplete=false",
+        "minimize=true",
+        "minimizerule=3",
+    ]
+
+
+def _opencode_minimize_state(kwinrulesrc_path: str | None = None) -> dict:
+    """「最小化で起動する」の現在の設定 (当該ウィンドウルールの有無) を返す。"""
+    if kwinrulesrc_path is None:
+        _username, home, _shell = get_primary_user()
+        kwinrulesrc_path = os.path.join(home, ".config", "kwinrulesrc")
+    sections = _parse_kconfig_sections(kwinrulesrc_path)
+    rule = sections.get((OPENCODE_DESKTOP_MINIMIZE_RULE_ID,), {})
+    order = [x.strip() for x in
+             sections.get(("General",), {}).get("order", "").split(",") if x.strip()]
+    rule_enabled = rule.get("enabled", "true").strip().lower() not in ("false", "0", "no", "off")
+    minimize = rule.get("minimize", "").strip().lower() in ("true", "1", "on", "yes")
+    enabled = (bool(rule) and OPENCODE_DESKTOP_MINIMIZE_RULE_ID in order
+               and rule_enabled and minimize)
+    detail = ("次に起動するウィンドウから最小化して起動します" if enabled
+              else "通常どおり前面に表示して起動します")
+    return {"enabled": enabled, "detail": detail, "kwinrulesrc": kwinrulesrc_path}
+
+
+def _split_kconfig_blocks(text: str) -> list[tuple[str | None, list[str]]]:
+    """設定テキストをセクション単位のブロックに分ける (ヘッダー前は名前なしブロック)。"""
+    blocks: list[tuple[str | None, list[str]]] = [(None, [])]
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            blocks.append((stripped[1:-1], [raw]))
+        else:
+            blocks[-1][1].append(raw)
+    return blocks
+
+
+def _join_kconfig_blocks(blocks: list[tuple[str | None, list[str]]]) -> str:
+    chunks = ["\n".join(lines).strip("\n") for _name, lines in blocks]
+    chunks = [c for c in chunks if c.strip()]
+    return "\n\n".join(chunks) + "\n" if chunks else ""
+
+
+def _opencode_minimize_text(text: str, enabled: bool) -> str:
+    """kwinrulesrc テキストに当該ルールを追加 (有効化) / 削除 (無効化) する。"""
+    rule_id = OPENCODE_DESKTOP_MINIMIZE_RULE_ID
+    blocks = _split_kconfig_blocks(text)
+    if enabled:
+        found = False
+        for name, lines in blocks:
+            if name == rule_id:
+                lines[:] = _opencode_minimize_rule_lines()
+                found = True
+        if not found:
+            blocks.append((rule_id, _opencode_minimize_rule_lines()))
+    else:
+        blocks = [(name, lines) for name, lines in blocks if name != rule_id]
+    # [General] Order への登録/解除
+    general = next((lines for name, lines in blocks if name == "General"), None)
+    order: list[str] = []
+    order_idx = None
+    if general is not None:
+        for idx, raw in enumerate(general):
+            if "=" in raw and raw.partition("=")[0].strip().lower() == "order":
+                order_idx = idx
+                order = [x.strip() for x in raw.partition("=")[2].split(",") if x.strip()]
+                break
+    if enabled and rule_id not in order:
+        order.append(rule_id)
+    if not enabled:
+        order = [x for x in order if x != rule_id]
+    if general is None and enabled:
+        general = ["[General]"]
+        blocks.insert(1 if blocks and blocks[0][0] is None else 0, ("General", general))
+        order_idx = None
+    if general is not None:
+        if order:
+            line = f"Order={','.join(order)}"
+            if order_idx is not None:
+                general[order_idx] = line
+            else:
+                general.append(line)
+        elif order_idx is not None:
+            del general[order_idx]
+    if not enabled:
+        # [General] だけが残る場合はファイルを空にする (呼び出し側で削除する)
+        named = [(n, l) for n, l in blocks if n is not None and any(
+            "=" in x and not x.strip().startswith("[") for x in l)]
+        if not named:
+            return ""
+    return _join_kconfig_blocks(blocks)
+
+
+def _write_opencode_minimize_rule(username: str, enabled: bool,
+                                  kwinrulesrc_path: str | None = None) -> None:
+    """kwinrulesrc に当該ルールを書き込む (原子的に置換し、所有者はプライマリユーザーに戻す)。"""
+    if kwinrulesrc_path is None:
+        _username, home, _shell = get_primary_user()
+        kwinrulesrc_path = os.path.join(home, ".config", "kwinrulesrc")
+    try:
+        with open(kwinrulesrc_path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        mode = os.stat(kwinrulesrc_path).st_mode & 0o7777
+    except OSError:
+        text, mode = "", 0o644
+    new_text = _opencode_minimize_text(text, enabled)
+    if not new_text.strip():
+        try:
+            os.unlink(kwinrulesrc_path)
+        except FileNotFoundError:
+            pass
+        return
+    directory = os.path.dirname(kwinrulesrc_path) or "."
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".kwinrulesrc-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(new_text)
+        os.chmod(tmp_path, mode)
+        _chown_user(tmp_path, username)
+        os.replace(tmp_path, kwinrulesrc_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+@app.get("/api/opencode-desktop/minimize-start")
+async def opencode_desktop_minimize_start_status():
+    """「最小化で起動する」の現在の設定を返す。"""
+    return await asyncio.to_thread(_opencode_minimize_state)
+
+
+@app.post("/api/opencode-desktop/minimize-start")
+async def opencode_desktop_minimize_start_set(req: Request):
+    """「最小化で起動する」を有効/無効にする (KWin ウィンドウルールの追加/削除)。"""
+    data = await _get_json(req)
+    if "enabled" not in data:
+        return {"success": False, "message": "enabled を指定してください。",
+                **_opencode_minimize_state()}
+    enabled = _as_bool(data.get("enabled"))
+    username, _home, _shell = get_primary_user()
+    try:
+        await asyncio.to_thread(_write_opencode_minimize_rule, username, enabled)
+    except OSError as e:
+        return {"success": False, "message": f"設定の書き込みに失敗しました: {e}",
+                **_opencode_minimize_state()}
+    reconfig = await _reconfigure_kwin()
+    state = _opencode_minimize_state()
+    if state["enabled"] != enabled:
+        return {"success": False,
+                "message": "設定できませんでした (書き込み後の状態が一致していません)。",
+                **state}
+    message = ("「最小化で起動する」を有効にしました"
+               " (次に起動するウィンドウから最小化して起動します)。" if enabled
+               else "「最小化で起動する」を無効にしました"
+                    " (通常どおり前面に表示して起動します)。")
+    if reconfig["returncode"] != 0:
+        message += " KWin への即時反映はできませんでした。再ログイン後に反映されます。"
+    return {"success": True, "message": message, **state}
 
 
 @app.post("/api/opencode-desktop/headless-script")
