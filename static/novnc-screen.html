@@ -34,7 +34,7 @@
   </div>
   <div id="divider" title="ドラッグで幅を調整"></div>
   <div class="pane" id="pane-right">
-    <div class="label">このPCの画面（noVNC）— 初回は実機/SelfRDP側の画面共有許可ダイアログで許可してください（次回以降は自動接続）</div>
+    <div class="label">このPCの画面（noVNC）— 起動後は実機/SelfRDP側の画面共有許可ダイアログで「許可」を押すと、そのまま自動で繋がります（このページは自動で再接続を試み続けます）</div>
     <iframe id="frame-right" title="このPCの画面"></iframe>
   </div>
 </div>
@@ -72,7 +72,12 @@
     // VNC パスワードは URL のクエリ (サーバーログに残る) ではなくフラグメントで渡す。
     // 取得できない場合は noVNC 側がパスワード入力を求める。
     // スケーリングはリモート側の解像度を変えない「ローカルでスケーリング」を既定にする
-    var hash = "autoconnect=true&resize=scale";
+    // reconnect=true: KWin/portal は再起動後に画面共有の restore token を忘れる
+    // (TigerVNC の RememberDisplayChoice=Always でも初回は承認が必要) ため、
+    // 承認待ちの間 (ポータルが接続を拒否している間) は自動で再接続を試み続ける。
+    // 実機/SelfRDP の画面に表示される許可ダイアログで「許可」を押せば、ブラウザ側を
+    // 触らずに 1〜2 秒でそのまま繋がる。 reconnect_max_attempts=0 は無制限。
+    var hash = "autoconnect=true&resize=scale&reconnect=true&reconnect_delay=1000&reconnect_max_attempts=0";
     try {
       var resp = await fetch("/api/opencode-desktop/novnc-password");
       var data = await resp.json().catch(function () { return {}; });
@@ -86,6 +91,22 @@
     left.src = ocUrl();
     loadRight();
   }
+  // タブを開いたまま (PC を再起動した後やスリープ復帰後にブラウザを開いたまま) でも、
+  // 切断されたら数秒後に一度だけ自動で再接続する。許可ダイアログ待ちの間は
+  // noVNC 自身が再接続を続けるので、ここでは長めの間隔で再読み込みする。
+  var autoReloadTimer = null;
+  var autoReloading = false;
+  window.addEventListener("message", function (e) {
+    if (e.origin !== location.origin) return;
+    if (!e.data || e.data.type !== "cachy-novnc-disconnected") return;
+    if (autoReloadTimer) clearTimeout(autoReloadTimer);
+    autoReloadTimer = setTimeout(function () {
+      if (autoReloading) return;
+      autoReloading = true;
+      loadRight();
+      setTimeout(function () { autoReloading = false; }, 5000);
+    }, 4000);
+  });
   applyBasis();
   load();
 

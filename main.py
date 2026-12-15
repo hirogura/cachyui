@@ -3868,8 +3868,10 @@ async def opencode_headless_script():
 # 起たずに cachy-UI (3355) が同一オリジンで WebSocket<->TCP を中継するため、
 # 新しい公開ポートは作らない。初回接続時のみ Portal の共有許可ダイアログが
 # このPCの画面に表示される (w0vncserver の RememberDisplayChoice=Always で
-# restore token が ~/.local/state/tigervnc/restoretoken に保存され、
-# 次回以降はダイアログなしで接続できる)。
+# restore token が ~/.local/state/tigervnc/restoretoken に保存される想定だが、
+# KWin/portal は再起動後に token を忘れるため PC 起動後の初回は毎回ダイアログが
+# 出る。分割ページ (static/novnc-screen.html) は noVNC の自動再接続
+# (reconnect=true) で承認待ちの間も接続を試み続け、許可を押せばそのまま繋がる)。
 OPENCODE_NOVNC_PREFIX = "/novnc-desktop"
 OPENCODE_NOVNC_VNC_PORT = int(os.environ.get("OPENCODE_NOVNC_PORT", "5910"))
 OPENCODE_NOVNC_UNIT = "cachyui-novnc.service"
