@@ -3893,6 +3893,113 @@ def _opencode_novnc_config_dir(home: str) -> Path:
     return Path(home) / ".config" / "cachyui-novnc"
 
 
+# TigerVNC 1.16.2 の w0vncserver は restore token を UUID 形式でしか読めない
+# (uuid_parse に失敗すると "Invalid restore token, not a valid UUID string" で
+# 捨てる) が、xdg-desktop-portal 1.22 は 22 文字の base64url token を返す。
+# その結果、再起動のたびに restore が効かず画面共有の許可ダイアログが毎回出る。
+# 対策として、base64url token を UUID 形式に変換した別名キー (同じ restore_data)
+# を portal の PermissionStore にも複製し、~/.local/state/tigervnc/restoretoken
+# には UUID 形式の方を書く。portal は restore_token の文字列で検索するので、
+# UUID 形式でも保存済みの許可 (restore_data) が見つかり、ダイアログが出ない。
+def _opencode_novnc_restore_token_uuid(token: str) -> str:
+    """base64url の restore token を TigerVNC が読める UUID 文字列へ変換する。"""
+    import base64
+    import binascii
+
+    token = token.strip()
+    if not token:
+        return token
+    try:
+        uuid.UUID(token)
+        return token
+    except ValueError:
+        pass
+    try:
+        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+        if len(raw) == 16:
+            return str(uuid.UUID(bytes=raw))
+    except (binascii.Error, ValueError):
+        pass
+    return token
+
+
+def _opencode_novnc_clone_portal_perm(raw_token: str, uuid_token: str) -> bool:
+    """portal の PermissionStore に restore_token の別名キーを作る (同期処理)。
+
+    raw_token の権限と restore_data を uuid_token のキーへ複製する。
+    uuid_token のキーが既にある場合も raw_token 側の restore_data で上書きする
+    (ユーザーが再度許可して restore_data が新しくなったときのため)。
+    """
+    import subprocess
+
+    perm_dest = "org.freedesktop.impl.portal.PermissionStore"
+    perm_obj = "/org/freedesktop/impl/portal/PermissionStore"
+    perm_iface = "org.freedesktop.impl.portal.PermissionStore"
+
+    def call(method: str, sig: str, *args: str) -> bool:
+        r = subprocess.run(
+            ["gdbus", "call", "--session", "--dest", perm_dest,
+             "--object-path", perm_obj, "--method", f"{perm_iface}.{method}",
+             sig, *args],
+            capture_output=True, text=True, timeout=10)
+        return r.returncode == 0
+
+    try:
+        look = subprocess.run(
+            ["gdbus", "call", "--session", "--dest", perm_dest,
+             "--object-path", perm_obj,
+             "--method", f"{perm_iface}.Lookup", "remote-desktop", raw_token],
+            capture_output=True, text=True, timeout=10)
+        if look.returncode != 0:
+            return False
+        out = look.stdout.strip()
+        # 例: ({'': ['yes']}, <('KDE', uint32 1, <[byte 0x00, byte 0x01, ...]>)>)
+        sep = out.find(", <(")
+        if sep < 0:
+            return False
+        m = re.search(r"^\('([^']*)', uint32 (\d+), <\[(.*)\]>\)>\)$",
+                      out[sep + 3:], re.S)
+        if not m:
+            return False
+        payload = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", m.group(3)))
+        # Lookup の permission はアプリ '': ['yes'] のみ (w0vncserver は非サンド
+        # ボックスなので app_id は空文字列)。
+        if not call("SetPermission", "(sbsass)", "remote-desktop", "true",
+                    uuid_token, "''", "['yes']"):
+            return False
+        gv = f"('{m.group(1)}', uint32 {m.group(2)}, <" + "".join(
+            f"byte 0x{b:02x}, " for b in payload) + ">)"
+        return call("SetValue", "(sbsv)", "remote-desktop", "true", uuid_token, gv)
+    except Exception:
+        return False
+
+
+def _sync_opencode_novnc_restore_token(home: str) -> str | None:
+    """~/.local/state/tigervnc/restoretoken を UUID 形式へ揃える (同期処理)。
+
+    - ファイルが base64url 形式なら、portal の PermissionStore に UUID 形式の
+      別名キー (同じ restore_data) を複製し、ファイルを UUID 形式へ書き換える。
+    - 既に UUID 形式なら何もしない。
+    """
+    token_path = Path(home) / ".local" / "state" / "tigervnc" / "restoretoken"
+    try:
+        raw = token_path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    uuid_token = _opencode_novnc_restore_token_uuid(raw)
+    if uuid_token == raw:
+        return None
+    if not _opencode_novnc_clone_portal_perm(raw, uuid_token):
+        return None
+    try:
+        token_path.write_text(uuid_token + "\n", encoding="utf-8")
+        os.chmod(token_path, 0o600)
+        _chown_user(str(token_path), get_primary_user()[0])
+    except OSError:
+        return None
+    return uuid_token
+
+
 def _write_private_file(path: Path, data: bytes, username: str) -> None:
     """0600 で書き込み、所有者をプライマリユーザーに戻す。"""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -4015,6 +4122,15 @@ async def opencode_desktop_novnc_setup():
     except (OSError, subprocess.SubprocessError) as e:
         return {"success": False, "message": f"VNCパスワードの準備に失敗しました: {e}"}
     passwd_path = str(_opencode_novnc_config_dir(home) / "vncpasswd")
+
+    # TigerVNC 1.16.2 と portal 1.22 の restore token 形式の不一致対策。
+    # 既存の base64url token を UUID 形式の別名キーへ複製してから w0vncserver を
+    # 起動する (次回の接続で承認ダイアログが出ないようにする)。
+    if is_wayland:
+        try:
+            await asyncio.to_thread(_sync_opencode_novnc_restore_token, home)
+        except Exception:
+            logging.exception("noVNC restore token sync failed")
 
     env_args = [f"HOME={home}"] + [
         f"{key}={value}" for key, value in sorted(session_env.items())
