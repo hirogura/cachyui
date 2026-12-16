@@ -15,6 +15,7 @@ let rdpSession = null;
 let rdpInputAbort = null;
 let rdpConnected = false;
 let rdpResizeObserver = null;
+let vncConnected = false;
 
 // リモート操作の認証情報はブラウザの localStorage にのみ保持する。
 // gitリポジトリ / サーバー上のファイルには書き込まないため push 対象外。
@@ -23,6 +24,7 @@ const RDP_PASSWORD_KEY = 'cachyui_rdp_password';
 const RDP_SAVE_PASSWORD_KEY = 'cachyui_rdp_save_password';
 const RDP_VIEWMODE_KEY = 'cachyui_rdp_viewmode';
 const RDP_RESOLUTION_KEY = 'cachyui_rdp_resolution';
+const VNC_SIZE_KEY = 'cachyui_vnc_size';
 
 const TERM_SESSION_KEY = 'cachyui_terminal_session';
 const TERM_SESSION_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -2286,29 +2288,81 @@ function applyRdpViewMode() {
 async function loadRemoteDesktopPage() {
   const container = document.getElementById('remotedesktop-container');
   if (!container) return;
-  // 接続中に再描画すると canvas が作り直されてセッションが壊れるため、そのままにする。
-  if (rdpSession) {
+  // 接続中に再描画すると canvas / iframe が作り直されてセッションが壊れるため、そのままにする。
+  if (rdpSession || vncConnected) {
     showRemoteDesktopStatus('接続中です', 'success');
     return;
   }
   container.innerHTML = '<p class="muted">読み込み中<span class="spinner"></span></p>';
   showRemoteDesktopStatus('', '');
   try {
-    const resp = await fetch('/api/remotedesktop/status');
+    const [resp, vncResp] = await Promise.all([
+      fetch('/api/remotedesktop/status'),
+      // VNC の状態取得に失敗しても RDP 側の表示は妨げない。
+      fetch('/api/remotedesktop/novnc/status').catch(() => null),
+    ]);
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
-    renderRemoteDesktop(data);
+    const vncData = vncResp ? await vncResp.json().catch(() => ({})) : {};
+    renderRemoteDesktop({
+      ...data,
+      novnc_installed: !!vncData.installed,
+      novnc_active: !!vncData.active,
+    });
   } catch (e) {
     container.innerHTML = `<p class="muted">状態取得に失敗しました: ${escapeHtml(e.message)}</p>`;
   }
 }
 
+// 「VNCで接続」カード + noVNC 表示領域 (「接続先: このPC」の RDP カードより上に置く)。
+// OpenCode Desktop の「noVNC同時表示」と同じ TigerVNC サーバー (127.0.0.1:5910) を
+// 共用するため、KRDP/RDP サーバーの設定や SelfRDP の導入なしにこのPCを操作できる。
+// SelfRDP同時表示の埋め込みモード (?view=remotedesktop) では従来どおり表示しない。
+function renderVncCard(data) {
+  if (document.body.classList.contains('rdp-embed')) return '';
+  const badge = data.novnc_active
+    ? '<span class="badge badge-active">VNCサーバー稼働中</span>'
+    : (data.novnc_installed
+      ? '<span class="badge badge-other">VNCサーバー未起動</span>'
+      : '<span class="badge badge-warn">tigervnc 未導入（初回接続時に導入します）</span>');
+  const vncSize = getVncSize();
+  return `
+    <div class="stat-card" style="margin-bottom:1rem;">
+      <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+        <span style="font-weight:600;">VNCで接続</span>
+        ${badge}
+        <span class="muted" style="font-size:0.78rem;">おすすめ・RDPサーバー設定 不要</span>
+      </div>
+      <div class="muted" style="font-size:0.78rem;margin-top:0.4rem;">
+        TigerVNC (Wayland: w0vncserver / X11: x0vncserver) がこのPCの実画面を配信し、noVNC で操作します。
+        CachyOS のリモートデスクトップ設定 (krdp) や SelfRDP の導入は不要で、VNC パスワードは自動生成されて
+        サーバー側 (0600) に保存されるため毎回の入力も不要です。新しい公開ポートは作らず、cachy-UI と同じ
+        3355 番経由で接続します (「アプリ/設定」の「noVNC同時表示」と同じ VNC サーバーを共用します)。
+        Wayland では初回のみ、このPCの画面に画面共有の許可ダイアログが表示されることがあるため実機で
+        「許可」してください (記憶され次回以降は自動接続。許可するまで自動で再接続を試み続けます)。
+        表示サイズは「小 (既定) / 中 / 大」ボタンで切り替えられます。
+      </div>
+      <div style="display:flex;justify-content:flex-end;align-items:center;gap:0.5rem;margin-top:0.5rem;flex-wrap:wrap;">
+        <span class="muted" style="font-size:0.78rem;margin-right:auto;">表示サイズ:
+          <button type="button" class="btn btn-sm ${vncSize === 's' ? 'btn-primary' : 'btn-secondary'}" data-vnc-size="s" onclick="setVncSize('s')">小</button>
+          <button type="button" class="btn btn-sm ${vncSize === 'm' ? 'btn-primary' : 'btn-secondary'}" data-vnc-size="m" onclick="setVncSize('m')">中</button>
+          <button type="button" class="btn btn-sm ${vncSize === 'l' ? 'btn-primary' : 'btn-secondary'}" data-vnc-size="l" onclick="setVncSize('l')">大</button>
+        </span>
+        <button class="btn btn-secondary" id="btn-vnc-fullscreen" onclick="toggleVncFullscreen()" disabled>全画面</button>
+        <button class="btn btn-secondary" id="btn-vnc-disconnect" onclick="disconnectRemoteDesktopVnc()" disabled>切断</button>
+        <button class="btn btn-primary" id="btn-vnc-connect" onclick="connectRemoteDesktopVnc()">VNCで接続</button>
+      </div>
+    </div>
+    <div id="vnc-session" class="vnc-session vnc-size-${vncSize}" style="display:none;"><iframe id="vnc-frame" title="このPCの画面 (noVNC)" allowfullscreen></iframe></div>`;
+}
+
 function renderRemoteDesktop(data) {
   const container = document.getElementById('remotedesktop-container');
   if (!container) return;
+  const vncCard = renderVncCard(data);
 
   if (!data.installed) {
-    container.innerHTML = `
+    container.innerHTML = vncCard + `
       <div class="stat-card" style="margin-bottom:1rem;">
         <div style="display:flex;align-items:center;gap:0.5rem;">
           <span style="font-weight:600;">SelfRDP は未インストールです</span>
@@ -2323,8 +2377,9 @@ function renderRemoteDesktop(data) {
           <button class="btn btn-primary" onclick="installRemoteDesktop()">インストール</button>
         </div>
       </div>
-      <p class="muted">接続には RDP サーバー (krdp など) がこの PC で待受している必要があります。
-      「アプリ/設定」のリモートデスクトップ (krdp) を先に導入してください。</p>`;
+      <p class="muted">SelfRDP (RDP) で接続するには RDP サーバー (krdp など) がこの PC で待受している必要があります。
+      「アプリ/設定」のリモートデスクトップ (krdp) を先に導入してください。
+      手軽にこのPCを操作するだけなら、上の「VNCで接続」で RDP サーバーなしに利用できます。</p>`;
     return;
   }
 
@@ -2342,7 +2397,7 @@ function renderRemoteDesktop(data) {
   const options = resolutions.map(r => `<option value="${r}"${r === resolution ? ' selected' : ''}>${r.replace('x', ' × ')}</option>`).join('');
   const viewMode = getRdpViewMode();
 
-  container.innerHTML = `
+  container.innerHTML = vncCard + `
     <div class="stat-card" style="margin-bottom:1rem;">
       <div style="display:flex;align-items:center;gap:0.5rem;">
         <span style="font-weight:600;">接続先: この PC</span>
@@ -2407,6 +2462,111 @@ function installRemoteDesktop() {
     'sudo bash ~/workspace/cachyui/cachyui-main/install-selfrdp-cachy.sh',
     'SelfRDP のインストールをターミナルで実行します。完了後に「更新」を押してください。'
   );
+}
+
+// VNC表示サイズ (小=既定の列幅いっぱい / 中 / 大=ウィンドウ幅に近い大きさ)。
+// 選択はブラウザ内に保持する (RDPの表示サイズと同じ方式)。
+function getVncSize() {
+  let size = 's';
+  try { size = localStorage.getItem(VNC_SIZE_KEY) || 's'; } catch (e) {}
+  return ['s', 'm', 'l'].includes(size) ? size : 's';
+}
+
+// 同一オリジンの iframe (noVNC) へリサイズを通知し、自動スケーリングを再計算させる。
+// 表示領域のサイズ変更や全画面切替時は、子ウィンドウの resize を待つだけでは
+// 拡大されない場合があるため、2フレーム後に明示的に通知する。
+function notifyVncResize() {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const frame = document.getElementById('vnc-frame');
+    if (!frame || !frame.contentWindow) return;
+    try { frame.contentWindow.dispatchEvent(new frame.contentWindow.Event('resize')); } catch (e) {}
+  }));
+}
+
+function setVncSize(size) {
+  if (!['s', 'm', 'l'].includes(size)) return;
+  try { localStorage.setItem(VNC_SIZE_KEY, size); } catch (e) {}
+  const sessionEl = document.getElementById('vnc-session');
+  if (sessionEl) sessionEl.className = `vnc-session vnc-size-${size}`;
+  document.querySelectorAll('[data-vnc-size]').forEach(btn => {
+    const active = btn.dataset.vncSize === size;
+    btn.classList.toggle('btn-primary', active);
+    btn.classList.toggle('btn-secondary', !active);
+  });
+  notifyVncResize();
+}
+
+// 全画面の開始/終了後にも noVNC 側のスケーリングを再計算させる。
+document.addEventListener('fullscreenchange', notifyVncResize);
+
+// --- リモートデスクトップ: VNCで接続 (noVNC / TigerVNC 共用) ---
+// OpenCode Desktop の「noVNC同時表示」と同じ VNC サーバーを共用する。
+// バックエンドが tigervnc の導入 (初回のみ)・VNC パスワードの自動生成・
+// 127.0.0.1:5910 の VNC サーバー起動を冪等に行うため、KRDP/RDP サーバーの
+// 設定や SelfRDP の導入は不要で、パスワードも毎回入力しなくてよい。
+// 表示は同一オリジンの noVNC (vnc.html) を iframe に埋め込む。
+async function connectRemoteDesktopVnc() {
+  const connectBtn = document.getElementById('btn-vnc-connect');
+  if (vncConnected) return;
+  if (connectBtn) connectBtn.disabled = true;
+  showRemoteDesktopStatus('VNCの準備をしています（初回は tigervnc の導入を行います）...', 'info');
+  try {
+    const resp = await fetch('/api/remotedesktop/novnc-setup', { method: 'POST' });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (!data.success) throw new Error(data.message || 'VNCの準備に失敗しました');
+
+    // パスワードは URL のクエリ (サーバーログに残る) ではなくフラグメントで渡す
+    // (分割ページ static/novnc-screen.html と同じ方式)。取得できない場合は
+    // noVNC 側がパスワード入力を求める。スケーリングは実画面の解像度を変えない
+    // 「ローカルでスケーリング」を既定にし、承認ダイアログ待ちの間は自動で
+    // 再接続を試み続ける (reconnect_max_attempts=0 は無制限)。
+    let hash = 'autoconnect=true&resize=scale&reconnect=true&reconnect_delay=1000&reconnect_max_attempts=0';
+    try {
+      const pr = await fetch('/api/remotedesktop/novnc-password');
+      const pd = await pr.json().catch(() => ({}));
+      if (pr.ok && pd.success && pd.password) {
+        hash += '&password=' + encodeURIComponent(pd.password);
+      }
+    } catch (e) { /* noVNC 側で入力を求める */ }
+
+    const frame = document.getElementById('vnc-frame');
+    const sessionEl = document.getElementById('vnc-session');
+    if (!frame || !sessionEl) throw new Error('VNC表示領域が見つかりません');
+    frame.src = `${location.origin}/novnc-desktop/vnc.html?r=${Date.now()}#${hash}`;
+    sessionEl.style.display = 'block';
+    vncConnected = true;
+    const disconnectBtn = document.getElementById('btn-vnc-disconnect');
+    if (disconnectBtn) disconnectBtn.disabled = false;
+    const fullscreenBtn = document.getElementById('btn-vnc-fullscreen');
+    if (fullscreenBtn) fullscreenBtn.disabled = false;
+    showRemoteDesktopStatus(data.message || 'VNCで接続しました', 'success');
+    sessionEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) {
+    showRemoteDesktopStatus(`VNCの準備に失敗しました: ${e.message}`, 'error');
+  } finally {
+    if (connectBtn) connectBtn.disabled = false;
+  }
+}
+
+function disconnectRemoteDesktopVnc() {
+  const frame = document.getElementById('vnc-frame');
+  const sessionEl = document.getElementById('vnc-session');
+  if (frame) frame.src = 'about:blank';
+  if (sessionEl) sessionEl.style.display = 'none';
+  vncConnected = false;
+  const disconnectBtn = document.getElementById('btn-vnc-disconnect');
+  if (disconnectBtn) disconnectBtn.disabled = true;
+  const fullscreenBtn = document.getElementById('btn-vnc-fullscreen');
+  if (fullscreenBtn) fullscreenBtn.disabled = true;
+  showRemoteDesktopStatus('VNCを切断しました（VNCサーバー自体は次回の接続を速くするため起動したままです）', 'info');
+}
+
+function toggleVncFullscreen() {
+  const el = document.getElementById('vnc-session');
+  if (!el || el.style.display === 'none') return;
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (el.requestFullscreen) el.requestFullscreen();
 }
 
 // IronRDP の WASM は cachy-UI と同一オリジンで配信する (公開ポート追加なし)。

@@ -787,6 +787,50 @@ select:disabled {
   outline: none;
 }
 
+/* 「VNCで接続」カードの noVNC 表示領域。
+   既定 (小) はコンテンツ列幅いっぱいの従来サイズ。
+   中/大 は列幅 (max-width:1200px) をはみ出して左右の余白まで広げ、
+   ウィンドウ幅に近い大きさにする (左端は通常の位置のまま右へ広がる)。 */
+.vnc-session {
+  margin-bottom: 1rem;
+  width: 100%;
+  height: min(62vh, 720px);
+  min-height: 320px;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.vnc-session.vnc-size-m {
+  width: min(1560px, calc(100vw - var(--sidebar-w) - 3rem));
+  height: min(82vh, 1000px);
+  min-height: 480px;
+}
+
+.vnc-session.vnc-size-l {
+  width: calc(100vw - var(--sidebar-w) - 2rem);
+  height: min(94vh, 1400px);
+  height: min(94dvh, 1400px);
+  min-height: 600px;
+}
+
+.vnc-session iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+
+.vnc-session:fullscreen {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+}
+
 /* ── Spinner ── */
 .spinner {
   display: inline-block;
@@ -1181,6 +1225,10 @@ select:disabled {
   .logo-info, .nav-links li span, .btn-sidebar span { display: none; }
   .nav-links li, .btn-sidebar { justify-content: center; padding: 0.65rem; }
   .content { margin-left: 52px; padding: 1rem; }
+  /* モバイルではサイドバー幅が 52px 固定のため、VNC表示領域のはみ出し幅も合わせる */
+  .vnc-session.vnc-size-m,
+  .vnc-session.vnc-size-l { width: calc(100vw - 52px - 2rem); }
+  .vnc-session.vnc-size-l { min-height: 420px; }
   #tab-terminal.active { height: calc(100vh - 2rem); }
   .stats-grid { grid-template-columns: 1fr 1fr; }
 }

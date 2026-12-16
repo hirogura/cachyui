@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.0.3")
+app = FastAPI(title="cachy-UI", version="v.6.1.1")
 
 
 @app.middleware("http")
@@ -3911,7 +3911,8 @@ async def opencode_headless_script():
     return {"success": True, "path": dest}
 
 
-# --- OpenCode Desktop: noVNC同時表示 (Wayland対応 VNC サーバー) ---
+# --- OpenCode Desktop: noVNC同時表示 / リモート操作: VNCで接続 (Wayland対応 VNC サーバー) ---
+# 同じ VNC サーバー (cachyui-novnc / 127.0.0.1:5910) を両方から共用する。
 # 旧方式の x11vnc は XWayland (rootless) の画面を取得できないため Wayland では
 # 使えず、wayvnc も wlroots 専用で KDE/KWin では使えない。代わりに TigerVNC の
 # w0vncserver を使う。KWin では xdg-desktop-portal (ScreenCast/RemoteDesktop) +
@@ -4117,9 +4118,8 @@ def _opencode_novnc_port_listening(port: int) -> bool:
         return False
 
 
-@app.get("/api/opencode-desktop/novnc-password")
-async def opencode_desktop_novnc_password():
-    """分割ページが noVNC へ自動入力するための VNC パスワードを返す。
+async def _desktop_novnc_password_payload() -> dict:
+    """noVNC へ自動入力するための VNC パスワードを返す共通処理。
 
     OpenCode パスワード表示と同様に cachy-UI (Tailscale 内 HTTPS) からのみ
     アクセスできる前提。パスワード自体は URL には載せず、ページ側が
@@ -4128,14 +4128,31 @@ async def opencode_desktop_novnc_password():
     _username, home, _shell = get_primary_user()
     password = await asyncio.to_thread(_read_opencode_novnc_password, home)
     if not password:
-        return {"success": False, "message": "VNCパスワードがまだありません。「noVNC同時表示」を押して準備してください。"}
+        return {"success": False, "message": "VNCパスワードがまだありません。「noVNC同時表示」または「VNCで接続」を押して準備してください。"}
     return {"success": True, "password": password}
 
 
-@app.post("/api/opencode-desktop/novnc-setup")
-async def opencode_desktop_novnc_setup():
+@app.get("/api/opencode-desktop/novnc-password")
+async def opencode_desktop_novnc_password():
+    """分割ページ (noVNC同時表示) 用の VNC パスワード取得エンドポイント。"""
+    return await _desktop_novnc_password_payload()
+
+
+@app.get("/api/remotedesktop/novnc-password")
+async def remotedesktop_novnc_password():
+    """「リモート操作」タブの「VNCで接続」カード用の VNC パスワード取得エンドポイント。
+
+    VNC サーバーとパスワードは OpenCode の noVNC同時表示と共用する。
+    """
+    return await _desktop_novnc_password_payload()
+
+
+async def _setup_desktop_novnc() -> dict:
     """Wayland対応 VNC サーバー (w0vncserver) をプライマリユーザーの
-    デスクトップセッションで起動し、noVNC 同時表示の準備を整える。"""
+    デスクトップセッションで起動し、noVNC の準備を整える共通処理。
+
+    OpenCode の noVNC同時表示と「リモート操作」タブの「VNCで接続」で
+    同じ VNC サーバー (cachyui-novnc / 127.0.0.1:5910) を共用する。"""
     username, home, _shell = get_primary_user()
     try:
         uid = pwd.getpwnam(username).pw_uid
@@ -4249,13 +4266,44 @@ async def opencode_desktop_novnc_setup():
     session_type = "wayland" if is_wayland else "x11"
     token_path = Path(home) / ".local" / "state" / "tigervnc" / "restoretoken"
     first_time = bool(is_wayland and not token_path.is_file())
-    message = "noVNC同時表示の準備ができました。"
+    message = "VNC (noVNC) の準備ができました。"
     if first_time:
         message += (" 初回接続時は、このPCの画面に画面共有の許可ダイアログが"
                     "表示されます。実機または SelfRDP で許可してください"
                     "（一度許可すれば記憶され、次回以降はダイアログなしで接続できます）。")
     return {"success": True, "message": message,
             "session_type": session_type, "first_time": first_time,
+            "port": OPENCODE_NOVNC_VNC_PORT}
+
+
+@app.post("/api/opencode-desktop/novnc-setup")
+async def opencode_desktop_novnc_setup():
+    """OpenCode の noVNC同時表示用に VNC サーバーの準備を整える。"""
+    return await _setup_desktop_novnc()
+
+
+@app.post("/api/remotedesktop/novnc-setup")
+async def remotedesktop_novnc_setup():
+    """「リモート操作」タブの「VNCで接続」用に VNC サーバーの準備を整える。
+
+    tigervnc の導入 (初回のみ)・VNC パスワードの自動生成・ユーザーサービス
+    起動は OpenCode の noVNC同時表示と同一処理を共用する。KRDP/RDP サーバー
+    の設定は不要で、稼働中の VNC サーバーがあればそのまま再利用される。
+    """
+    return await _setup_desktop_novnc()
+
+
+@app.get("/api/remotedesktop/novnc/status")
+async def remotedesktop_novnc_status():
+    """「VNCで接続」カードのバッジ用に TigerVNC / VNC サーバーの状態を返す。"""
+    installed = any(
+        Path(p).is_file()
+        for p in ("/usr/bin/w0vncserver", "/usr/sbin/w0vncserver",
+                  "/usr/bin/x0vncserver", "/usr/sbin/x0vncserver")
+    ) or bool(shutil.which("w0vncserver") or shutil.which("x0vncserver"))
+    active = await asyncio.to_thread(
+        _opencode_novnc_port_listening, OPENCODE_NOVNC_VNC_PORT)
+    return {"installed": installed, "active": active,
             "port": OPENCODE_NOVNC_VNC_PORT}
 
 
