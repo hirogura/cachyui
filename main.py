@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.1.2")
+app = FastAPI(title="cachy-UI", version="v.6.1.3")
 
 
 @app.middleware("http")
@@ -3922,10 +3922,11 @@ async def opencode_headless_script():
 # 起たずに cachy-UI (3355) が同一オリジンで WebSocket<->TCP を中継するため、
 # 新しい公開ポートは作らない。初回接続時のみ Portal の共有許可ダイアログが
 # このPCの画面に表示される (w0vncserver の RememberDisplayChoice=Always で
-# restore token が ~/.local/state/tigervnc/restoretoken に保存される想定だが、
-# KWin/portal は再起動後に token を忘れるため PC 起動後の初回は毎回ダイアログが
-# 出る。分割ページ (static/novnc-screen.html) は noVNC の自動再接続
-# (reconnect=true) で承認待ちの間も接続を試み続け、許可を押せばそのまま繋がる)。
+# restore token が ~/.local/state/tigervnc/restoretoken に保存される。token の
+# 形式不一致対策と PermissionStore への別名キー複製は後述の同期処理で行い、
+# 2回目以降は PC 再起動後もダイアログなしで接続できる。分割ページ
+# (static/novnc-screen.html) は noVNC の自動再接続 (reconnect=true) で
+# 承認待ちの間も接続を試み続け、許可を押せばそのまま繋がる)。
 OPENCODE_NOVNC_PREFIX = "/novnc-desktop"
 OPENCODE_NOVNC_VNC_PORT = int(os.environ.get("OPENCODE_NOVNC_PORT", "5910"))
 OPENCODE_NOVNC_UNIT = "cachyui-novnc.service"
@@ -4018,12 +4019,25 @@ def _opencode_novnc_clone_portal_perm(raw_token: str, uuid_token: str) -> bool:
     perm_obj = "/org/freedesktop/impl/portal/PermissionStore"
     perm_iface = "org.freedesktop.impl.portal.PermissionStore"
 
-    def call(method: str, sig: str, *args: str) -> bool:
+    def _redact(text: str) -> str:
+        return text.replace(raw_token, "<token>").replace(uuid_token, "<token>")
+
+    # gdbus call の引数は各パラメーターを個別に渡す (introspection のシグネチャで
+    # 解釈される)。型シグネチャ "(sbsas)" 等を最初の引数として渡すと、それ自体が
+    # 第1パラメーターとして解釈されて型不一致で失敗するため、渡さないこと。
+    def call(method: str, *args: str) -> bool:
         r = _gdbus_session_call_as_user(username, uid, home, [
             "call", "--session", "--dest", perm_dest,
             "--object-path", perm_obj, "--method", f"{perm_iface}.{method}",
-            sig, *args])
-        return r.returncode == 0
+            *args])
+        if r.returncode != 0:
+            detail = (r.stderr or r.stdout or "").strip().splitlines()
+            logging.warning(
+                "noVNC restore token: PermissionStore %s に失敗しました (rc=%s): %s",
+                method, r.returncode,
+                _redact(detail[0])[:200] if detail else "(no output)")
+            return False
+        return True
 
     try:
         look = _gdbus_session_call_as_user(username, uid, home, [
@@ -4034,7 +4048,8 @@ def _opencode_novnc_clone_portal_perm(raw_token: str, uuid_token: str) -> bool:
             detail = (look.stderr or look.stdout or "").strip().splitlines()
             logging.warning(
                 "noVNC restore token: PermissionStore Lookup に失敗しました (rc=%s): %s",
-                look.returncode, detail[0][:200] if detail else "(no output)")
+                look.returncode,
+                _redact(detail[0])[:200] if detail else "(no output)")
             return False
         out = look.stdout.strip()
         # 例: ({'': ['yes']}, <('KDE', uint32 1, <[byte 0x00, byte 0x01, ...]>)>)
@@ -4048,13 +4063,18 @@ def _opencode_novnc_clone_portal_perm(raw_token: str, uuid_token: str) -> bool:
         payload = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", m.group(3)))
         # Lookup の permission はアプリ '': ['yes'] のみ (w0vncserver は非サンド
         # ボックスなので app_id は空文字列)。
-        if not call("SetPermission", "(sbsass)", "remote-desktop", "true",
+        if not call("SetPermission", "remote-desktop", "true",
                     uuid_token, "''", "['yes']"):
             return False
-        gv = f"('{m.group(1)}', uint32 {m.group(2)}, <" + "".join(
-            f"byte 0x{b:02x}, " for b in payload) + ">)"
-        return call("SetValue", "(sbsv)", "remote-desktop", "true", uuid_token, gv)
-    except Exception:
+        # variant ("v") 型の引数は "<(... )>" 形式で渡す必要があり、内側の
+        # ay (byte 配列) は "[byte 0x.., ...]" と [...] で囲む (末尾カンマなし)。
+        gv = f"<('{m.group(1)}', uint32 {m.group(2)}, <[" + ", ".join(
+            f"byte 0x{b:02x}" for b in payload) + "]>)>"
+        return call("SetValue", "remote-desktop", "true", uuid_token, gv)
+    except Exception as e:
+        logging.warning(
+            "noVNC restore token: PermissionStore への複製で例外が発生しました: %s",
+            _redact(str(e))[:200])
         return False
 
 
@@ -4229,9 +4249,11 @@ async def _setup_desktop_novnc() -> dict:
     # TigerVNC 1.16.2 と portal 1.22 の restore token 形式の不一致対策。
     # 既存の base64url token を UUID 形式の別名キーへ複製してから w0vncserver を
     # 起動する (次回の接続で承認ダイアログが出ないようにする)。
+    synced_token: str | None = None
     if is_wayland:
         try:
-            await asyncio.to_thread(_sync_opencode_novnc_restore_token, home)
+            synced_token = await asyncio.to_thread(
+                _sync_opencode_novnc_restore_token, home)
         except Exception:
             logging.exception("noVNC restore token sync failed")
 
@@ -4246,7 +4268,14 @@ async def _setup_desktop_novnc() -> dict:
 
     active = await run_cmd(
         _user_unit_cmd(f"is-active {OPENCODE_NOVNC_UNIT} 2>/dev/null"), timeout=15)
-    if active["stdout"].strip() != "active":
+    # 稼働中でも restore token を UUID 形式へ変換した場合は再起動する
+    # (起動中の w0vncserver は起動時/接続開始時に読み込んだ旧形式の token を
+    # 持ち続けるため、再起動しないと変換が効かず許可ダイアログが再び出る)。
+    is_active = active["stdout"].strip() == "active"
+    if synced_token and is_active:
+        logging.info("noVNC restore token を変換したため VNC サーバーを再起動します")
+    needs_start = not is_active or bool(synced_token)
+    if needs_start:
         # 前回の残骸があれば片付ける (env は各コマンドに必要なので個別に実行する)
         await run_cmd(
             _user_unit_cmd(f"stop {OPENCODE_NOVNC_UNIT} 2>/dev/null; true"),
