@@ -3,7 +3,12 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.1.3**
+現在のバージョン: **v.6.2.0**
+
+## v.6.2.0 の主な変更点
+
+- ダッシュボードの「メモリ使用量」で、%表示とGB表示が食い違う問題を修正しました。固定している psutil 6.1.1 では `used` が `total - free - cached - buffers` で計算される一方、`percent` は `(total - available) / total` で計算されており、memfd 共有メモリのゲストRAM (`Shmem`) が `Cached` に含まれてしまうため、GB表示からVM分が抜けていました (例: 39.2% なのに 1.3 GB / 15.0 GB)。API側で `used` を `percent` と同じ `total - available` で統一し、%とGBが一致するようにしました。
+- あわせて、メモリ使用量の内訳としてVM側の使用量をカッコで表示するようにしました (例: `5.9 GB (VM 4.5 GB) / 15.0 GB`)。VM使用量は稼働中の `qemu-system*` プロセスのRSS合計 (libvirt の `dommemstat` の `rss` とほぼ同じ値) で、複数のVMがあれば合算します。割り当て量ではなく実際に常駐している量の目安であり、合計使用量の内数として表示します。VMが起動していない場合はカッコ部分を省略します。
 
 ## v.6.1.3 の主な変更点
 

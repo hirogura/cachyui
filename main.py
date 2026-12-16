@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.1.3")
+app = FastAPI(title="cachy-UI", version="v.6.2.0")
 
 
 @app.middleware("http")
@@ -433,6 +433,27 @@ def get_cpu_temperature() -> float | None:
     return None
 
 
+def _vm_memory_used() -> int:
+    """稼働中のVM (qemu-system*) のRSS合計をバイト数で返す。
+
+    libvirt の dommemstat rss とほぼ同じ値になる。ゲストRAMの常駐分に
+    QEMUプロセス自体の使用量も含むため、割り当て量ではなく実使用量の目安。
+    VMが無いホストでは0を返す。
+    """
+    total = 0
+    for proc in psutil.process_iter(["name", "memory_info"]):
+        try:
+            name = proc.info.get("name") or ""
+            if not name.startswith("qemu-system"):
+                continue
+            info = proc.info.get("memory_info")
+            if info:
+                total += info.rss
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+    return total
+
+
 # ============================================================
 # 1. Dashboard - System Information
 # ============================================================
@@ -503,7 +524,13 @@ async def system_info():
             "total": mem.total,
             "type": memory_type,
             "available": mem.available,
-            "used": mem.used,
+            # psutil 6.1.1 の used は total-free-cached-buffers で計算され、
+            # memfd のゲストRAM(Shmem)が Cached に含まれるためVM分が抜け、
+            # percent (=total-available 基準) と不整合になる。percent と同じ
+            # 定義 (total-available) で統一する。
+            "used": mem.total - mem.available,
+            # VM分は used の内数。RSSは共有ページの二重計上があり得るため used で頭打ちにする。
+            "vm_used": min(_vm_memory_used(), mem.total - mem.available),
             "percent": mem.percent,
             "swap_total": swap.total,
             "swap_used": swap.used,

@@ -308,7 +308,12 @@ async function loadDashboard() {
     memBar.className = `stat-bar-fill ${memPct > 80 ? 'danger' : memPct > 60 ? 'warn' : ''}`;
     const memUsedGB = (data.memory.used / 1073741824).toFixed(1);
     const memTotalGB = (data.memory.total / 1073741824).toFixed(1);
-    document.getElementById('mem-detail').textContent = `${memUsedGB} GB / ${memTotalGB} GB`;
+    const memVmGB = data.memory.vm_used > 0
+      ? (Math.min(data.memory.vm_used, data.memory.used) / 1073741824).toFixed(1)
+      : null;
+    document.getElementById('mem-detail').textContent = (memVmGB && Number(memVmGB) > 0)
+      ? `${memUsedGB} GB (VM ${memVmGB} GB) / ${memTotalGB} GB`
+      : `${memUsedGB} GB / ${memTotalGB} GB`;
     const memTypeEl = document.getElementById('mem-type');
     if (memTypeEl) {
       memTypeEl.textContent = `メモリ: ${data.memory.type || '--'}`;
