@@ -249,6 +249,20 @@ else
   cp -a "$TEMP_DIR/." "$APP_DIR/"
 fi
 
+# --- simdjson / nodejs 互換ガード (pacman フック) ---
+# cachyupdate で simdjson の SONAME が変わると旧版にリンクされた node が
+# 起動できなくなり selfcode / easy-lxd が止まるため、全 pacman トランザクション
+# 後に不足ライブラリを確認して自動復旧するガードを導入する。
+# UI経由でない更新 (デスクトップ版 Cachy-Update / 端末の pacman) でも効く。
+log "Installing simdjson/node guard (pacman hook)..."
+mkdir -p /usr/local/lib/cachyui /etc/pacman.d/hooks
+install -m 755 "$APP_DIR/scripts/simdjson-node-guard.sh" /usr/local/lib/cachyui/simdjson-node-guard.sh
+install -m 644 "$APP_DIR/scripts/99-cachyui-simdjson-guard.hook" /etc/pacman.d/hooks/99-cachyui-simdjson-guard.hook
+# 本セットアップ自体の pacman -Syu で壊れていればここで直しておく (正常時は無言)
+if ! /usr/local/lib/cachyui/simdjson-node-guard.sh; then
+  warn "simdjson/node ガードで復旧できませんでした。journalctl -t cachyui-simdjson-guard を確認してください"
+fi
+
 # --- データディレクトリ (個人情報はワークスペース外へ) ---
 log "Preparing data directory: $DATA_DIR"
 mkdir -p "$DATA_DIR"

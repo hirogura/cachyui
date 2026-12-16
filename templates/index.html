@@ -1086,10 +1086,10 @@
         <div style="display:flex;gap:0.6rem;align-items:flex-start;padding:0.45rem 0;border-top:1px solid var(--border);margin-top:0.75rem;">
           <div style="flex:1;">
             <div style="display:flex;align-items:center;gap:0.5rem;">
-              <span style="font-weight:600;">nodejsが再ビルドされるまで旧simdjsonに戻す</span>
+              <span style="font-weight:600;">simdjson互換ガードの状態と手動復旧</span>
               <span id="simdjson-badge"><span class="badge badge-other">確認中...</span></span>
             </div>
-            <div class="muted" style="font-size:0.78rem;">cachyupdate 後に node が旧 libsimdjson 不足で起動しなくなった場合の応急処置。キャッシュ済み simdjson から更新直前のバージョンを自動選択して戻し、selfcode / easy-lxd サービスを再起動します (バージョン固定なし)。IgnorePkg は設定しません。nodejs が再ビルドされたら通常の更新に戻してください。</div>
+            <div class="muted" style="font-size:0.78rem;">cachyupdate で simdjson の SONAME が変わると旧版リンクの node が起動しなくなります。通常は pacman フックと更新時チェックが、node が必要とする SONAME を含むキャッシュ版へ自動で合わせ直して selfcode / easy-lxd を再起動します。node が正常な場合は何も行いません (旧版へ戻すと逆に壊れるため)。このボタンは保険用の手動復旧です。IgnorePkg は設定しません。</div>
             <div class="muted" id="simdjson-detail" style="font-size:0.78rem;"></div>
           </div>
         </div>

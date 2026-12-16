@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.0.1**
+現在のバージョン: **v.6.0.2**
+
+## v.6.0.2 の主な変更点
+
+- Cachy-Update 後に Easy LXD / selfcode が起動しなくなる問題を再発防止しました。原因は `cachyupdate` で simdjson の SONAME が変わると、旧 SONAME にリンクされたシステム版 `node` が起動できなくなるのに、pacman の依存はパッケージ名単位のため不整合が自動検出されないことでした。対策は3層です。(1) ALPM フック (`scripts/99-cachyui-simdjson-guard.hook` + `scripts/simdjson-node-guard.sh`、setup.sh が `/etc/pacman.d/hooks/` と `/usr/local/lib/cachyui/` へ導入): simdjson / nodejs の全トランザクション後に不足ライブラリを確認し、壊れている場合のみ node が必要とする SONAME を含むキャッシュ済み simdjson へ `pacman -U` で合わせ直して selfcode / easy-lxd を再起動します。UIを経由しない更新 (デスクトップ版 Cachy-Update・端末の pacman) でも効きます。(2) UI経由の各更新API (一括更新・強制更新・Cachy-Update一括更新の公式直後と最終確認・simdjson/nodejs単体更新) の直後にも同じ条件付き復旧を行い、ターミナル版 Cachy-Update の末尾でもガードを実行します。(3) 従来の手動ダウングレードボタンは「node が壊れている場合のみ必要 SONAME の版へ合わせ直す」条件付きに変更しました。正常な node を無条件に旧版へ戻すと逆に壊れることがあったためです。いずれも node が正常なときは何もせず、IgnorePkg の恒常設定も行いません。
 
 ## v.6.0.1 の主な変更点
 
@@ -182,7 +186,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 | リモートデスクトップ | 同梱の [SelfRDP](https://github.com/hirogura/selfrdp.git) の IronRDP WASM クライアントを内蔵。この PC (127.0.0.1:3389) 専用で、ユーザー名・任意パスワード・解像度を指定して接続。表示は「縮小して全体表示」(既定) / 「ウィンドウに合わせる」 / 「原寸大」から選択。方式は自動判定、描画は軽量化固定。接続中は半角/全角・変換・無変換・Ctrl+Alt+Del・Win・Alt+Tab の特殊キーを送信可能。未導入時はターミナルでインストール (Devolutions Gateway のバイナリのみ公式リリースから取得) |
 | バックアップ/復元 | /iso 内の Clonezilla Live ISO からカーネルを取り出して Limine 起動する無人パーティションバックアップ・復元 (cachyos-clonezilla-auto 方式)。SourceForge から Clonezilla Live ISO を選択・ダウンロードして /iso に保存可能 |
 | Snapper | snapper スナップショットの一覧・作成・復元 (rollback)・削除、複数一括削除、設定 (保持数など) とサブボリュームの管理 |
-| アプリ/設定 | よく使うアプリ (日本語入力・Chrome・Edge・Thunderbird・LibreOffice・VLC・SSH・リモートデスクトップ) のチェック式一括インストールとデスクトップショートカット作成。日本語入力は同梱の `cachyos-mozcjp.sh` を実行。同梱 Ventoy-UI の導入、OpenCode Desktop の導入 (pacman + Tailscale Serve の HTTPS:3379 でテールネット内のみ公開。起動時・定期的な生存チェックと「開く」時の自動再起動で、cachy-UI 再起動後も再起動ボタンなしで復旧) とペアリングリンク・パスワード表示、最小化で起動する設定、noVNC同時表示 (OpenCode (左) + このPCの画面 (右・noVNC) の分割ページを開く。Wayland では TigerVNC w0vncserver が Portal+PipeWire 経由で配信し、初回のみ画面共有許可ダイアログの承認が必要)、SelfRDP同時表示 (OpenCode (左) + このPCの画面 (右・SelfRDP) の分割ページを開く。未導入時は「リモート操作」タブへの案内を表示)、DeepAI Code の導入 (AUR `deepai-code-bin` を paru で導入し、このPCのデスクトップセッションで起動。画面は実機 / SelfRDP で確認)、初期設定 (KDEシステム設定のアニメーションのデスクトップアニメーションを kwinrc で一括無効化する項目。「適用」を押すとすべてのプルダウンを「なし」にしチェックボックスをすべてOffにする。現在のユーザーで自動ログインする項目)、ノートPCの蓋閉じスリープ抑止、pacman ロックファイル削除、旧 simdjson への切り戻し |
+| アプリ/設定 | よく使うアプリ (日本語入力・Chrome・Edge・Thunderbird・LibreOffice・VLC・SSH・リモートデスクトップ) のチェック式一括インストールとデスクトップショートカット作成。日本語入力は同梱の `cachyos-mozcjp.sh` を実行。同梱 Ventoy-UI の導入、OpenCode Desktop の導入 (pacman + Tailscale Serve の HTTPS:3379 でテールネット内のみ公開。起動時・定期的な生存チェックと「開く」時の自動再起動で、cachy-UI 再起動後も再起動ボタンなしで復旧) とペアリングリンク・パスワード表示、最小化で起動する設定、noVNC同時表示 (OpenCode (左) + このPCの画面 (右・noVNC) の分割ページを開く。Wayland では TigerVNC w0vncserver が Portal+PipeWire 経由で配信し、初回のみ画面共有許可ダイアログの承認が必要)、SelfRDP同時表示 (OpenCode (左) + このPCの画面 (右・SelfRDP) の分割ページを開く。未導入時は「リモート操作」タブへの案内を表示)、DeepAI Code の導入 (AUR `deepai-code-bin` を paru で導入し、このPCのデスクトップセッションで起動。画面は実機 / SelfRDP で確認)、初期設定 (KDEシステム設定のアニメーションのデスクトップアニメーションを kwinrc で一括無効化する項目。「適用」を押すとすべてのプルダウンを「なし」にしチェックボックスをすべてOffにする。現在のユーザーで自動ログインする項目)、ノートPCの蓋閉じスリープ抑止、pacman ロックファイル削除、simdjson互換ガードの状態表示と手動復旧 |
 | スピードテスト | Ookla 公式 Speedtest CLI のインストールと、日本のサーバーでの回線速度計測 (下り/上り・Ping・ジッタ・パケットロス・結果 URL を表示) |
 | cachy-UI一括管理 | Tailnet内で稼働中のcachy-UI (3355) を自動検出して一覧表示。ピン留めしたサーバーをページ上部に固定表示し、更新間隔 (5秒〜1分) やタブ非表示時の更新停止を設定可能。ホスト名クリックで新しいタブで開く |
 | システム操作 | cachy-UIの再起動・アップデート、PC本体の再起動・シャットダウン |
@@ -221,7 +225,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 - **DeepAI Code**: AUR `deepai-code-bin` (公式 AppImage を展開し `/opt/deepai-code` へ配置するプロプライエタリパッケージ) を `paru` で導入します。「開く」はこのPCのデスクトップセッションで起動するため、画面は実機または SelfRDP で確認します (Web 公開・Tailscale Serve は行いません)。
 - **初期設定**: 「壁紙をBingにする」項目、「デスクトップアニメーションを一括無効化する」項目、「自動ログイン」項目、「スクリーンロックを無効化する」項目、「省電力機能を無効化する」項目、「デスクトップセッションを空のセッションで開始」項目、「Profile-sync-daemonとBpftuneを有効化」項目を用意します。壁紙は「有効」を押すと「壁紙のタイプ」を「今日の写真」、`プロバイダ` を「Bing」に設定し (plasmashell のスクリプトAPI経由、届かない環境では `plasma-org.kde.plasma.desktop-appletsrc` を直接書き換え)、アニメーションは「適用」を押すとすべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにします (`~/.config/kwinrc` の `[Plugins]` を `kwriteconfig6` で書き換え、KWin に再設定を通知)。自動ログインは「有効」を押すと起動時に現在のユーザーで自動ログインするよう設定します (`/etc/plasmalogin.conf` の `[Autologin] User` を現在のユーザーに、`Session` を有効なセッションに設定。SDDM 環境では `/etc/sddm.conf`。次回の起動時から反映)。スクリーンロックは「有効」を押すと「画面を自動的にロックする」を「しない」に設定します (`~/.config/kscreenlockerrc` の `[Daemon] Autolock` を `false`、`Timeout` を `0` に書き換え、`org.kde.screensaver` の `configure` で再読み込み)。省電力は「有効」を押すと「非アクティブ時」を「何もしない」、「自動的に暗くする」と「スクリーンの電源を切る」を「しない」に設定します (すべてのプロファイル、`~/.config/powerdevilrc` を書き換えて powerdevil を再起動)。デスクトップセッションは「有効」を押すと「確認を求める」のチェックを外し、「ログイン時」を「空のセッションで開始」に設定します (`~/.config/ksmserverrc` を書き換え、ログイン時は次回のログインから反映)。Profile-sync-daemonとBpftuneは「有効」を押すとパッケージを導入 (必要時) して両サービスを有効化・開始します (CachyOS Hello の「チューニング」と同じ状態)。個別の設定はPC上で直接変更します。
 - **その他の設定**: ノートPCで画面を閉じてもスリープしない設定 (systemd-logind の蓋閉じ動作を `ignore` に変更) と、pacman のロックファイル (`/var/lib/pacman/db.lck`) の削除を切り替えられます。
-- **旧 simdjson への切り戻し**: `cachyupdate` で simdjson が 2:5.2.0 に更新されると `libsimdjson.so.36` が消え、旧 SONAME にリンクされた nodejs が起動不可になるため、キャッシュ済みの更新直前バージョンへ自動で戻し、`selfcode` / `easy-lxd` サービスを再起動します。
+- **simdjson互換ガード (自動復旧)**: `cachyupdate` で simdjson の SONAME が変わると、旧 SONAME にリンクされた nodejs が起動不可になり、`selfcode` / `easy-lxd` が止まります。再発防止として、simdjson / nodejs の全 pacman トランザクション後に不足ライブラリを確認する ALPM フック (`99-cachyui-simdjson-guard.hook`、setup.sh が導入) と、UI経由の更新API直後の条件付きチェックで、node が必要とする SONAME を含むキャッシュ済み simdjson へ自動で合わせ直し、サービスを再起動します。node が正常なときは何も行いません (旧版へ戻すと逆に壊れるため)。画面上のボタンは壊れている場合のみ同じ復旧を行う保険用の手動実行です。IgnorePkg は設定しません。
 
 ### 同梱アプリ
 

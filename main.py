@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.0.1")
+app = FastAPI(title="cachy-UI", version="v.6.0.2")
 
 
 @app.middleware("http")
@@ -895,10 +895,19 @@ async def check_updates():
 async def upgrade_packages():
     """Upgrade all packages via pacman -Syu."""
     result = await run_cmd(_sudo("pacman -Syu --noconfirm"), timeout=900)
+    # simdjson の SONAME 変更で nodejs が壊れていれば自動で合わせ直す (7.8参照)
+    node_guard = ""
+    output = result["stdout"] or ""
+    if result["returncode"] == 0:
+        rep = await _repair_node_simdjson_if_broken()
+        node_guard = rep["message"]
+        if node_guard:
+            output = (output + "\n[nodejs互換ガード] " + node_guard).strip()
     return {
         "success": result["returncode"] == 0,
-        "output": result["stdout"],
+        "output": output,
         "errors": result["stderr"],
+        "node_guard": node_guard,
     }
 
 
@@ -908,10 +917,18 @@ async def upgrade_single_package(package_name: str):
     if not all(c.isalnum() or c in "-_+." for c in package_name):
         raise HTTPException(status_code=400, detail="Invalid package name")
     result = await run_cmd(_sudo(f"pacman -S --noconfirm --needed {package_name}"), timeout=600)
+    node_guard = ""
+    output = result["stdout"] or ""
+    if result["returncode"] == 0 and package_name in ("simdjson", "nodejs"):
+        rep = await _repair_node_simdjson_if_broken()
+        node_guard = rep["message"]
+        if node_guard:
+            output = (output + "\n[nodejs互換ガード] " + node_guard).strip()
     return {
         "success": result["returncode"] == 0,
-        "output": result["stdout"],
+        "output": output,
         "errors": result["stderr"],
+        "node_guard": node_guard,
     }
 
 
@@ -982,10 +999,18 @@ async def fix_packages(req: Request):
 async def force_upgrade_packages():
     """Force full refresh + upgrade (pacman -Syyu)."""
     result = await run_cmd(_sudo("pacman -Syyu --noconfirm"), timeout=900)
+    node_guard = ""
+    output = result["stdout"] or ""
+    if result["returncode"] == 0:
+        rep = await _repair_node_simdjson_if_broken()
+        node_guard = rep["message"]
+        if node_guard:
+            output = (output + "\n[nodejs互換ガード] " + node_guard).strip()
     return {
         "success": result["returncode"] == 0,
-        "output": result["stdout"],
+        "output": output,
         "errors": result["stderr"],
+        "node_guard": node_guard,
     }
 
 
@@ -1148,6 +1173,15 @@ async def cachy_update_upgrade():
         overall = False
         errors.append("[公式リポジトリ]\n" + ((r1["stderr"] or r1["stdout"]) or "").strip())
 
+    # simdjson の SONAME 変更で nodejs が壊れていれば、AUR手順の前に自動復旧する (7.8参照)
+    if r1["returncode"] == 0:
+        rep1 = await _repair_node_simdjson_if_broken()
+        if rep1["message"]:
+            logs.append("[nodejs互換ガード]\n" + rep1["message"])
+            if rep1["broken"] and not rep1["repaired"]:
+                overall = False
+                errors.append("[nodejs互換ガード]\n" + rep1["message"])
+
     aur_helper = await _detect_aur_helper()
     if aur_helper:
         r2 = await run_cmd(_as_user_cmd(username, f"{aur_helper} -Syu --noconfirm"),
@@ -1191,6 +1225,14 @@ async def cachy_update_upgrade():
         if r6["returncode"] != 0 or r7["returncode"] != 0:
             overall = False
             errors.append("[キャッシュ]\n" + ((r6["stderr"] or "") + "\n" + (r7["stderr"] or "")).strip())
+
+    # AUR手順でも再び壊れた場合に備えて最後にもう一度確認する (正常時は無言)
+    rep_final = await _repair_node_simdjson_if_broken()
+    if rep_final["message"]:
+        logs.append("[nodejs互換ガード]\n" + rep_final["message"])
+        if rep_final["broken"] and not rep_final["repaired"]:
+            overall = False
+            errors.append("[nodejs互換ガード]\n" + rep_final["message"])
 
     return {
         "success": overall,
@@ -5348,17 +5390,25 @@ async def pacman_dblock_remove():
 
 
 # ============================================================
-# 7.8 旧 simdjson に戻す (nodejs が再ビルドされるまでの応急処置)
+# 7.8 simdjson / nodejs 互換ガード (自動復旧 + 手動の応急処置)
 # ============================================================
-# cachyupdate (pacman -Syu) で simdjson が更新されると libsimdjson.so.36 が
-# 消え、旧 SONAME にリンクされた nodejs が起動不可になる。pacman の依存は
-# パッケージ名単位なので SONAME 変更を検出できず nodejs が再ビルドされない。
-# キャッシュ済み旧版に手動で戻し、node 依存サービス (selfcode / easy-lxd) を
-# 再起動する。IgnorePkg は設定しない。
-# 戻すバージョンは固定せず、キャッシュから vercmp で「更新後のバージョンの
-# 直前」を自動選択する (将来 simdjson が更新されても同じ操作で戻せる)。
+# cachyupdate (pacman -Syu) で simdjson が更新されると旧 SONAME の
+# libsimdjson.so が消え、旧 SONAME にリンクされた nodejs が起動不可になる。
+# pacman の依存はパッケージ名単位なので SONAME 変更を検出できず、リポジトリ側で
+# nodejs が再ビルドされるまで壊れたままになる (rebuild-detector は警告のみ)。
+# 対策は次の3層:
+#   1. ALPM フック (scripts/99-cachyui-simdjson-guard.hook): simdjson / nodejs の
+#      全トランザクション後に scripts/simdjson-node-guard.sh を遅延実行し、
+#      UIを経由しない更新 (デスクトップ版 Cachy-Update や端末の pacman) でも復旧する。
+#   2. ここの自動復旧: UI経由の各更新APIの直後に node の不足ライブラリを確認し、
+#      壊れている場合のみ「node が必要とする SONAME を含むキャッシュ版」へ
+#      合わせ直して selfcode / easy-lxd を再起動する。正常時は無言 (無条件に
+#      旧版へ戻さないため、再ビルド済み環境で逆に壊すこともない)。
+#   3. 下記の手動ボタン: 壊れている場合のみ同じ自動復旧を行う (保険)。
+# IgnorePkg は設定しない。戻すバージョンは固定せず、キャッシュから選択する。
 SIMDJSON_CACHE_DIR = "/var/cache/pacman/pkg"
 SIMDJSON_SERVICES = "selfcode.service easy-lxd.service"
+NODE_BIN = "/usr/bin/node"
 _SIMDJSON_CACHE_RE = re.compile(
     r"^simdjson-(?:(\d+):)?([^-]+)-([^-]+)-([^-]+)\.pkg\.tar(?:\.[^.]+)?$"
 )
@@ -5415,6 +5465,104 @@ def _simdjson_downgrade_candidate(installed: str | None) -> tuple[str, str, str]
     return cached[0]
 
 
+def _node_missing_simdjson_soname() -> str | None:
+    """node が必要だが存在しない libsimdjson の SONAME (例: libsimdjson.so.36) を返す。
+
+    node が正常なときは None。壊れた node に対しても ldd は「=> not found」を
+    出力するため、起動できない状態でも判定できる。
+    """
+    if not os.path.exists(NODE_BIN):
+        return None
+    try:
+        r = subprocess.run(["ldd", NODE_BIN], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"(libsimdjson\.so[^\s]*)\s+=>\s+not found", r.stdout or "")
+    return m.group(1) if m else None
+
+
+def _simdjson_pkg_contains_soname(path: str, soname: str) -> bool:
+    """キャッシュ済み simdjson パッケージが usr/lib/<soname> を含むか。"""
+    target = f"usr/lib/{soname}"
+    for cmd in (["tar", "--zstd", "-tf", path], ["bsdtar", "-tf", path]):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode == 0:
+            return target in (r.stdout or "").splitlines()
+    return False
+
+
+def _simdjson_candidate_for_soname(soname: str | None) -> tuple[str, str, str] | None:
+    """必要な SONAME を含む最新キャッシュ版 (バージョン, arch, パス) を返す。
+
+    「直前の旧版」ではなく node が実際に必要とする SONAME を基準にするため、
+    nodejs が再ビルド済みの環境では新しい側のキャッシュが選ばれ、
+    旧版へ無条件に戻して逆に壊すことがない。
+    """
+    if not soname:
+        return None
+    for version, arch, path in _simdjson_cached_versions():  # 新しい順
+        if _simdjson_pkg_contains_soname(path, soname):
+            return (version, arch, path)
+    return None
+
+
+async def _restart_node_services() -> tuple[bool, list[str], str]:
+    """有効化済み (または稼働中) の node 依存サービスを再起動する。"""
+    restarted: list[str] = []
+    errors: list[str] = []
+    for svc in SIMDJSON_SERVICES.split():
+        en = await run_cmd(f"systemctl is-enabled --quiet {svc} 2>/dev/null", timeout=15)
+        ac = await run_cmd(f"systemctl is-active --quiet {svc} 2>/dev/null", timeout=15)
+        if en["returncode"] != 0 and ac["returncode"] != 0:
+            continue
+        r = await run_cmd(_sudo(f"systemctl restart {svc}"), timeout=60)
+        if r["returncode"] == 0:
+            restarted.append(svc)
+        else:
+            err = ((r["stderr"] or r["stdout"]).strip() or "理由不明")[:300]
+            errors.append(f"{svc}: {err}")
+    return (not errors), restarted, "; ".join(errors)
+
+
+async def _repair_node_simdjson_if_broken() -> dict:
+    """node が libsimdjson 不足で壊れていれば、必要 SONAME を含むキャッシュ版へ合わせ直す。
+
+    正常時は broken=False のみで何もしない。壊れている場合は壊れたまま
+    (repaired=False) か、node が起動できる状態へ戻したか (repaired=True) を返す。
+    ALPM フック経由でも同じ判定を scripts/simdjson-node-guard.sh が行う。
+    """
+    needed = await asyncio.to_thread(_node_missing_simdjson_soname)
+    if not needed:
+        return {"broken": False, "repaired": False, "needed_soname": None, "message": ""}
+    cand = await asyncio.to_thread(_simdjson_candidate_for_soname, needed)
+    if not cand:
+        return {"broken": True, "repaired": False, "needed_soname": needed,
+                "message": (f"nodejs が {needed} 不足で起動できませんが、該当版の "
+                            "simdjson キャッシュがありません (/var/cache/pacman/pkg/ を確認してください)。")}
+    r = await run_cmd(_sudo(f"pacman -U --noconfirm {shlex.quote(cand[2])}"), timeout=300)
+    if r["returncode"] != 0:
+        err = ((r["stderr"] or r["stdout"]).strip() or "理由不明")[:500]
+        return {"broken": True, "repaired": False, "needed_soname": needed,
+                "package": cand[2], "version": cand[0],
+                "message": f"nodejs が {needed} 不足ですが、simdjson {cand[0]} の入れ直しに失敗しました: {err}"}
+    still = await asyncio.to_thread(_node_missing_simdjson_soname)
+    if still:
+        return {"broken": True, "repaired": False, "needed_soname": needed,
+                "package": cand[2], "version": cand[0],
+                "message": f"simdjson {cand[0]} を入れ直しましたが、まだ {still} が不足しています。"}
+    ok, restarted, err = await _restart_node_services()
+    message = f"nodejs が必要とする {needed} に合わせて simdjson {cand[0]} を入れ直し、node を復旧しました"
+    if restarted:
+        message += f" ({', '.join(restarted)} を再起動)"
+    if not ok:
+        message += f"。ただしサービス再起動に失敗しました: {err}"
+    return {"broken": True, "repaired": True, "restart_ok": ok, "needed_soname": needed,
+            "package": cand[2], "version": cand[0], "message": message}
+
+
 async def _simdjson_installed_version() -> str | None:
     """インストール済み simdjson のバージョン (例: 2:5.1.1-1.1) を返す。"""
     r = await run_cmd("pacman -Q simdjson", timeout=15)
@@ -5427,12 +5575,20 @@ async def _simdjson_installed_version() -> str | None:
 async def _simdjson_state() -> dict:
     """画面表示・切り戻しに必要な状態をまとめて返す。"""
     installed = await _simdjson_installed_version()
-    candidate = await asyncio.to_thread(_simdjson_downgrade_candidate, installed)
+    needed = await asyncio.to_thread(_node_missing_simdjson_soname)
+    downgrade = await asyncio.to_thread(_simdjson_downgrade_candidate, installed)
+    # 壊れているときは復旧先を、正常なときは旧版候補 (表示用) を candidate とする
+    repair = await asyncio.to_thread(_simdjson_candidate_for_soname, needed) if needed else None
+    chosen = repair if needed else downgrade
     return {
         "installed": installed,
-        "candidate": candidate[0] if candidate else None,
-        "package": candidate[2] if candidate else None,
-        "exists": candidate is not None,
+        "candidate": chosen[0] if chosen else None,
+        "package": chosen[2] if chosen else None,
+        "exists": chosen is not None,
+        "node_broken": needed is not None,
+        "needed_soname": needed,
+        "downgrade_candidate": downgrade[0] if downgrade else None,
+        "repair_candidate": repair[0] if repair else None,
     }
 
 
@@ -5444,28 +5600,22 @@ async def simdjson_downgrade_status():
 
 @app.post("/api/system/simdjson-downgrade")
 async def simdjson_downgrade_run():
-    """キャッシュ内の直前の旧 simdjson に戻し、node 依存サービスを再起動する。"""
-    state = await _simdjson_state()
-    path = state["package"]
-    if not path:
-        return {"success": False, **state,
-                "message": "切り戻しに使える旧 simdjson のキャッシュが見つかりません (/var/cache/pacman/pkg/ を確認してください)。"}
+    """node が壊れている場合のみ、必要 SONAME を含むキャッシュ版へ合わせ直す。
 
-    r = await run_cmd(_sudo(f"pacman -U --noconfirm {shlex.quote(path)}"), timeout=300)
-    if r["returncode"] != 0:
-        err = ((r["stderr"] or r["stdout"]).strip() or "理由不明")[:500]
-        return {"success": False, **state,
-                "message": f"simdjson の切り戻しに失敗しました: {err}"}
-
-    srv = await run_cmd(_sudo(f"systemctl restart {SIMDJSON_SERVICES}"), timeout=60)
+    正常な node に対して旧版へ戻すと逆に壊れるため、壊れていないときは
+    何も行わずその旨を返す (従来の無条件ダウングレードは廃止)。
+    """
+    rep = await _repair_node_simdjson_if_broken()
     after = await _simdjson_state()
-    if srv["returncode"] != 0:
-        err = ((srv["stderr"] or srv["stdout"]).strip() or "理由不明")[:300]
-        return {"success": False, **after,
-                "message": f"simdjson を {after['installed'] or '旧版'} に戻しましたが、selfcode / easy-lxd の再起動に失敗しました: {err}"}
-
-    return {"success": True, **after,
-            "message": f"旧 simdjson ({after['installed'] or '旧版'}) に戻し、selfcode / easy-lxd を再起動しました。nodejs が再ビルドされたら通常の更新に戻してください。"}
+    if not rep["broken"]:
+        return {"success": True, "repaired": False, **after,
+                "message": ("nodejs は正常なため、simdjson の切り戻しは行いませんでした "
+                            "(旧版へ戻すと逆に壊れます)。通常の更新を続けてください。")}
+    if not rep["repaired"]:
+        return {"success": False, "repaired": False, **after,
+                "message": rep["message"]}
+    return {"success": bool(rep.get("restart_ok", True)), "repaired": True, **after,
+            "message": rep["message"] + " nodejs が再ビルドされたら通常の更新に戻してください。"}
 
 
 # ============================================================

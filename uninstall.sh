@@ -73,6 +73,14 @@ if [[ -f "$SERVICE_FILE" ]]; then
   systemctl daemon-reload
 fi
 
+# --- Remove simdjson/node guard (pacman hook) ---
+if [[ -f "/etc/pacman.d/hooks/99-cachyui-simdjson-guard.hook" || -f "/usr/local/lib/cachyui/simdjson-node-guard.sh" ]]; then
+  log "Removing simdjson/node guard (pacman hook)..."
+  systemctl stop cachyui-simdjson-guard.service 2>/dev/null || true
+  rm -f /etc/pacman.d/hooks/99-cachyui-simdjson-guard.hook
+  rm -f /usr/local/lib/cachyui/simdjson-node-guard.sh
+fi
+
 # --- Remove Tailscale serve config ---
 if command -v tailscale &>/dev/null; then
   log "Removing Tailscale serve configuration..."
@@ -100,6 +108,7 @@ echo -e "${GREEN}============================================${NC}"
 echo ""
 echo -e "  ${CYAN}Removed:${NC}"
 echo -e "    - Systemd service: cachyui.service"
+echo -e "    - simdjson/node guard (pacman hook)"
 echo -e "    - Sudoers: /etc/sudoers.d/${PRIMARY_USER}-nopasswd"
 echo -e "    - Application: $APP_DIR"
 echo -e "    - Tailscale serve: HTTPS:3355"

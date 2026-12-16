@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = simdjson
+Target = nodejs
+
+[Action]
+Description = Checking nodejs libsimdjson compatibility (cachy-UI guard)
+When = PostTransaction
+Exec = /usr/local/lib/cachyui/simdjson-node-guard.sh --schedule

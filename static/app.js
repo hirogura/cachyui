@@ -655,7 +655,7 @@ async function checkCachyUpdate() {
 }
 
 async function upgradeCachyAll() {
-  if (!confirm('Cachy-Updateと同じ一括更新を行いますか？\n\n公式リポジトリ → AUR → Flatpak の順に更新します。\n数分かかる場合があります。')) return;
+  if (!confirm('Cachy-Updateと同じ一括更新を行いますか？\n\n公式リポジトリ → AUR → Flatpak の順に更新します。\n更新で simdjson の SONAME が変わり nodejs が壊れた場合は、必要版へ自動で合わせ直して復旧します。\n数分かかる場合があります。')) return;
 
   const status = document.getElementById('package-status');
   status.className = 'status-msg show info';
@@ -684,7 +684,7 @@ async function upgradeCachyAll() {
 // 確認・Y・レビューは --noconfirm/-y でスキップする。
 function cachyUpdateTerminal() {
   if (!confirm('Cachy-Updateをターミナルで実行しますか？\n\nターミナル画面に移動し、公式 → AUR → Flatpak → 孤立PKG除去 → キャッシュ削除の順に更新します。\n確認・レビューは --noconfirm/-y でスキップされます。')) return;
-  const cmd = "bash -c 'sudo pacman -Syu --noconfirm; H=$(command -v paru || command -v yay || command -v pikaur); if [ -n \"$H\" ]; then $H -Syu --noconfirm; fi; if command -v flatpak >/dev/null 2>&1; then sudo flatpak update -y; fi; O=$(pacman -Qdtq 2>/dev/null); if [ -n \"$O\" ]; then sudo pacman -Rns --noconfirm $(pacman -Qdtq); fi; if command -v paccache >/dev/null 2>&1; then sudo paccache -rk3 && sudo paccache -ruk0; fi'";
+  const cmd = "bash -c 'sudo pacman -Syu --noconfirm; H=$(command -v paru || command -v yay || command -v pikaur); if [ -n \"$H\" ]; then $H -Syu --noconfirm; fi; if command -v flatpak >/dev/null 2>&1; then sudo flatpak update -y; fi; O=$(pacman -Qdtq 2>/dev/null); if [ -n \"$O\" ]; then sudo pacman -Rns --noconfirm $(pacman -Qdtq); fi; if command -v paccache >/dev/null 2>&1; then sudo paccache -rk3 && sudo paccache -ruk0; fi; if [ -x /usr/local/lib/cachyui/simdjson-node-guard.sh ]; then sudo /usr/local/lib/cachyui/simdjson-node-guard.sh; fi'";
   sendToTerminal(cmd, 'Cachy-Updateをターミナルで実行します');
 }
 
@@ -4429,14 +4429,19 @@ function renderSimdjsonDowngrade(data) {
   const badgeEl = document.getElementById('simdjson-badge');
   const detailEl = document.getElementById('simdjson-detail');
   if (!badgeEl) return;
-  badgeEl.innerHTML = data.exists
-    ? '<span class="badge badge-active">戻せます</span>'
-    : '<span class="badge badge-warn">キャッシュなし</span>';
+  if (data.node_broken) {
+    badgeEl.innerHTML = '<span class="badge badge-warn">要復旧</span>';
+  } else if (data.exists) {
+    badgeEl.innerHTML = '<span class="badge badge-active">正常</span>';
+  } else {
+    badgeEl.innerHTML = '<span class="badge badge-warn">キャッシュなし</span>';
+  }
   if (detailEl) {
     const parts = [];
     if (data.installed) parts.push(`現在: ${data.installed}`);
-    if (data.candidate) parts.push(`切り戻し先: ${data.candidate}`);
-    if (data.package) parts.push(`キャッシュ: ${data.package}`);
+    if (data.node_broken && data.needed_soname) parts.push(`不足: ${data.needed_soname}`);
+    if (data.node_broken && data.repair_candidate) parts.push(`復旧先: ${data.repair_candidate}`);
+    if (!data.node_broken && data.candidate) parts.push(`旧版候補: ${data.candidate}`);
     detailEl.textContent = parts.join(' / ') || '情報なし';
   }
 }
@@ -4444,11 +4449,11 @@ function renderSimdjsonDowngrade(data) {
 async function revertSimdjson() {
   const statusEl = document.getElementById('simdjson-status');
   const btn = document.getElementById('btn-simdjson-run');
-  if (!confirm('旧 simdjson に戻しますか？\n\nnodejs が旧 libsimdjson 不足で起動しなくなった場合の応急処置です。\nキャッシュ済みから更新直前のバージョンを自動選択して上書きし、selfcode / easy-lxd サービスを再起動します。\nIgnorePkg は設定しません。nodejs が再ビルドされたら通常の更新に戻してください。')) return;
+  if (!confirm('simdjson を復旧しますか？\n\nnodejs が libsimdjson 不足で起動しなくなった場合に、node が必要とする SONAME を含むキャッシュ版へ合わせ直し、selfcode / easy-lxd サービスを再起動します。\nnode が正常な場合は何も行いません (旧版へ戻すと逆に壊れるため)。\n通常は更新直後に自動ガードが復旧します。IgnorePkg は設定しません。')) return;
   if (btn) btn.disabled = true;
   if (statusEl) {
     statusEl.className = 'status-msg show info';
-    statusEl.innerHTML = '<span class="spinner"></span> 切り戻し中...';
+    statusEl.innerHTML = '<span class="spinner"></span> 復旧確認中...';
   }
   try {
     const resp = await fetch('/api/system/simdjson-downgrade', { method: 'POST' });
