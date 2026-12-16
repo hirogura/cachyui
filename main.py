@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.1.1")
+app = FastAPI(title="cachy-UI", version="v.6.1.2")
 
 
 @app.middleware("http")
@@ -3955,6 +3955,8 @@ def _opencode_novnc_config_dir(home: str) -> Path:
 # を portal の PermissionStore にも複製し、~/.local/state/tigervnc/restoretoken
 # には UUID 形式の方を書く。portal は restore_token の文字列で検索するので、
 # UUID 形式でも保存済みの許可 (restore_data) が見つかり、ダイアログが出ない。
+# PermissionStore への接続はログインユーザーのセッションバスに対して行う
+# (cachy-UI は root で動作するため、そのままでは接続できず複製が失敗する)。
 def _opencode_novnc_restore_token_uuid(token: str) -> str:
     """base64url の restore token を TigerVNC が読める UUID 文字列へ変換する。"""
     import base64
@@ -3977,6 +3979,28 @@ def _opencode_novnc_restore_token_uuid(token: str) -> str:
     return token
 
 
+def _gdbus_session_call_as_user(username: str, uid: int, home: str,
+                                args: list[str]) -> "subprocess.CompletedProcess":
+    """ログインユーザーのセッションバスへ gdbus で接続する (同期処理)。
+
+    cachy-UI は root で動作するため、そのまま --session を叩いてもユーザーセッションの
+    バスには接続できない (PermissionStore へ届かず、restore token の複製が静かに失敗して
+    再起動後も毎回画面共有の許可ダイアログが出る)。そのためプライマリユーザーとして
+    実行し、DBUS_SESSION_BUS_ADDRESS / XDG_RUNTIME_DIR / HOME をそのセッションのものにする。
+    """
+    runtime = f"/run/user/{uid}"
+    env_args = [
+        f"XDG_RUNTIME_DIR={runtime}",
+        f"DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus",
+        f"HOME={home}",
+    ]
+    cmd = ("env " + " ".join(shlex.quote(a) for a in env_args)
+           + " gdbus " + " ".join(shlex.quote(a) for a in args))
+    if IS_ROOT or os.getuid() != uid:
+        cmd = _as_user_cmd(username, cmd)
+    return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=10)
+
+
 def _opencode_novnc_clone_portal_perm(raw_token: str, uuid_token: str) -> bool:
     """portal の PermissionStore に restore_token の別名キーを作る (同期処理)。
 
@@ -3984,27 +4008,33 @@ def _opencode_novnc_clone_portal_perm(raw_token: str, uuid_token: str) -> bool:
     uuid_token のキーが既にある場合も raw_token 側の restore_data で上書きする
     (ユーザーが再度許可して restore_data が新しくなったときのため)。
     """
-    import subprocess
+    username, home, _shell = get_primary_user()
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return False
 
     perm_dest = "org.freedesktop.impl.portal.PermissionStore"
     perm_obj = "/org/freedesktop/impl/portal/PermissionStore"
     perm_iface = "org.freedesktop.impl.portal.PermissionStore"
 
     def call(method: str, sig: str, *args: str) -> bool:
-        r = subprocess.run(
-            ["gdbus", "call", "--session", "--dest", perm_dest,
-             "--object-path", perm_obj, "--method", f"{perm_iface}.{method}",
-             sig, *args],
-            capture_output=True, text=True, timeout=10)
+        r = _gdbus_session_call_as_user(username, uid, home, [
+            "call", "--session", "--dest", perm_dest,
+            "--object-path", perm_obj, "--method", f"{perm_iface}.{method}",
+            sig, *args])
         return r.returncode == 0
 
     try:
-        look = subprocess.run(
-            ["gdbus", "call", "--session", "--dest", perm_dest,
-             "--object-path", perm_obj,
-             "--method", f"{perm_iface}.Lookup", "remote-desktop", raw_token],
-            capture_output=True, text=True, timeout=10)
+        look = _gdbus_session_call_as_user(username, uid, home, [
+            "call", "--session", "--dest", perm_dest,
+            "--object-path", perm_obj,
+            "--method", f"{perm_iface}.Lookup", "remote-desktop", raw_token])
         if look.returncode != 0:
+            detail = (look.stderr or look.stdout or "").strip().splitlines()
+            logging.warning(
+                "noVNC restore token: PermissionStore Lookup に失敗しました (rc=%s): %s",
+                look.returncode, detail[0][:200] if detail else "(no output)")
             return False
         out = look.stdout.strip()
         # 例: ({'': ['yes']}, <('KDE', uint32 1, <[byte 0x00, byte 0x01, ...]>)>)
@@ -4044,6 +4074,9 @@ def _sync_opencode_novnc_restore_token(home: str) -> str | None:
     if uuid_token == raw:
         return None
     if not _opencode_novnc_clone_portal_perm(raw, uuid_token):
+        logging.warning(
+            "noVNC restore token: PermissionStore への別名キー複製に失敗したため"
+            "変換を中止しました (次回接続時に画面共有の許可ダイアログが表示される場合があります)")
         return None
     try:
         token_path.write_text(uuid_token + "\n", encoding="utf-8")
