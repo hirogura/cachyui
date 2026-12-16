@@ -1,0 +1,13 @@
+[Unit]
+Description=cachy-UI LXD/sqlite compatibility guard (boot check)
+After=network-online.target lxd.socket
+Wants=network-online.target
+ConditionPathExists=/usr/local/lib/cachyui/simdjson-node-guard.sh
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/cachyui/simdjson-node-guard.sh --lxd-check
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

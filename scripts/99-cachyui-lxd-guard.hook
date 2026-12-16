@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = sqlite
+Target = lxd
+Target = dqlite
+
+[Action]
+Description = Checking LXD sqlite compatibility (cachy-UI guard)
+When = PostTransaction
+Exec = /usr/local/lib/cachyui/simdjson-node-guard.sh --schedule --lxd-check

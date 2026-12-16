@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.0.2")
+app = FastAPI(title="cachy-UI", version="v.6.0.3")
 
 
 @app.middleware("http")
@@ -1233,6 +1233,17 @@ async def cachy_update_upgrade():
         if rep_final["broken"] and not rep_final["repaired"]:
             overall = False
             errors.append("[nodejs互換ガード]\n" + rep_final["message"])
+
+    # LXD/sqlite 互換ガード (導入済みなら LXD の再起動確認と必要時の旧 sqlite 復旧まで行う)
+    if os.path.exists("/usr/local/lib/cachyui/simdjson-node-guard.sh"):
+        rg = await run_cmd(_sudo("/usr/local/lib/cachyui/simdjson-node-guard.sh --lxd-check"), timeout=900)
+        gout = (rg["stdout"] or "").strip()
+        if gout:
+            logs.append("[LXD互換ガード]\n" + gout[-2000:])
+        if rg["returncode"] != 0:
+            overall = False
+            err = ((rg["stderr"] or gout).strip() or "ガードがエラー終了しました")[:500]
+            errors.append("[LXD互換ガード]\n" + err)
 
     return {
         "success": overall,

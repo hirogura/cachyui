@@ -301,9 +301,13 @@ echo "npm パッケージ インストール完了 (node-pty ビルド確認 OK)
 
 # --- systemd ---
 # Arch 系 (CachyOS 等) は lxd が socket activation のため After に lxd.socket を含める。
-# Ubuntu (snap) では lxd.service のみで動作する。
+# lxd.service 自体は After に入れない: LXD デーモンがクラッシュして
+# start-post (waitready) が長時間詰まると、その完了待ちで EasyLXD UI の
+# 起動までブロックされてしまうため。UI 自体は LXD API の応答が無くても
+# 起動してエラー表示できるので、デーモンの状態から切り離す。
+# Ubuntu (snap) では lxd.service のみで動作する (socket activation なし)。
 if [ "$IS_ARCH" = true ]; then
-  LXD_AFTER="network-online.target lxd.socket lxd.service"
+  LXD_AFTER="network-online.target lxd.socket"
 else
   LXD_AFTER="network.target lxd.service"
 fi

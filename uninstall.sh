@@ -73,12 +73,16 @@ if [[ -f "$SERVICE_FILE" ]]; then
   systemctl daemon-reload
 fi
 
-# --- Remove simdjson/node guard (pacman hook) ---
+# --- Remove simdjson/node/LXD guard (pacman hooks + boot check) ---
 if [[ -f "/etc/pacman.d/hooks/99-cachyui-simdjson-guard.hook" || -f "/usr/local/lib/cachyui/simdjson-node-guard.sh" ]]; then
-  log "Removing simdjson/node guard (pacman hook)..."
-  systemctl stop cachyui-simdjson-guard.service 2>/dev/null || true
+  log "Removing simdjson/node/LXD guard (pacman hooks)..."
+  systemctl stop cachyui-simdjson-guard.service cachyui-lxd-guard.service 2>/dev/null || true
+  systemctl disable cachyui-guard-lxd.service 2>/dev/null || true
   rm -f /etc/pacman.d/hooks/99-cachyui-simdjson-guard.hook
+  rm -f /etc/pacman.d/hooks/99-cachyui-lxd-guard.hook
+  rm -f /etc/systemd/system/cachyui-guard-lxd.service
   rm -f /usr/local/lib/cachyui/simdjson-node-guard.sh
+  systemctl daemon-reload 2>/dev/null || true
 fi
 
 # --- Remove Tailscale serve config ---

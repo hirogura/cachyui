@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.0.2**
+現在のバージョン: **v.6.0.3**
+
+## v.6.0.3 の主な変更点
+
+- Cachy-Update 後に Easy LXD が起動しなくなる別の問題を再発防止しました。sqlite の更新で LXD (dqlite) が起動時にクラッシュすると、`lxd.service` の start-post (waitready) が長時間詰まり、その完了待ち (After) で easy-lxd の起動までブロックされていました。対策は次のとおりです。(1) easy-lxd ユニットの `After` から `lxd.service` を外し (Arch 系は `lxd.socket` のみ)、EasyLXD UI が LXD デーモンの状態に依存せず起動するようにしました。(2) 互換ガードを LXD 対応に拡張しました。sqlite / lxd / dqlite のトランザクション後のフックと起動時チェックサービス (`cachyui-guard-lxd.service`) で `--lxd-check` を実行し、LXD を再起動して新しいライブラリで起動できるか確認します。クラッシュする場合は LXD データベースを `/root/lxd-database-backup-*` へバックアップしたうえで、キャッシュ内の旧 sqlite へ戻して起動し直します。(3) selfcode / easy-lxd が有効なのに起動していない場合はガードの最後に起動します。いずれも正常時は LXD の再起動確認のみで、バージョン固定や IgnorePkg の恒常設定は行いません。
 
 ## v.6.0.2 の主な変更点
 
@@ -225,7 +229,7 @@ Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアク
 - **DeepAI Code**: AUR `deepai-code-bin` (公式 AppImage を展開し `/opt/deepai-code` へ配置するプロプライエタリパッケージ) を `paru` で導入します。「開く」はこのPCのデスクトップセッションで起動するため、画面は実機または SelfRDP で確認します (Web 公開・Tailscale Serve は行いません)。
 - **初期設定**: 「壁紙をBingにする」項目、「デスクトップアニメーションを一括無効化する」項目、「自動ログイン」項目、「スクリーンロックを無効化する」項目、「省電力機能を無効化する」項目、「デスクトップセッションを空のセッションで開始」項目、「Profile-sync-daemonとBpftuneを有効化」項目を用意します。壁紙は「有効」を押すと「壁紙のタイプ」を「今日の写真」、`プロバイダ` を「Bing」に設定し (plasmashell のスクリプトAPI経由、届かない環境では `plasma-org.kde.plasma.desktop-appletsrc` を直接書き換え)、アニメーションは「適用」を押すとすべてのプルダウンを「なし」にし、すべてのチェックボックスをOffにします (`~/.config/kwinrc` の `[Plugins]` を `kwriteconfig6` で書き換え、KWin に再設定を通知)。自動ログインは「有効」を押すと起動時に現在のユーザーで自動ログインするよう設定します (`/etc/plasmalogin.conf` の `[Autologin] User` を現在のユーザーに、`Session` を有効なセッションに設定。SDDM 環境では `/etc/sddm.conf`。次回の起動時から反映)。スクリーンロックは「有効」を押すと「画面を自動的にロックする」を「しない」に設定します (`~/.config/kscreenlockerrc` の `[Daemon] Autolock` を `false`、`Timeout` を `0` に書き換え、`org.kde.screensaver` の `configure` で再読み込み)。省電力は「有効」を押すと「非アクティブ時」を「何もしない」、「自動的に暗くする」と「スクリーンの電源を切る」を「しない」に設定します (すべてのプロファイル、`~/.config/powerdevilrc` を書き換えて powerdevil を再起動)。デスクトップセッションは「有効」を押すと「確認を求める」のチェックを外し、「ログイン時」を「空のセッションで開始」に設定します (`~/.config/ksmserverrc` を書き換え、ログイン時は次回のログインから反映)。Profile-sync-daemonとBpftuneは「有効」を押すとパッケージを導入 (必要時) して両サービスを有効化・開始します (CachyOS Hello の「チューニング」と同じ状態)。個別の設定はPC上で直接変更します。
 - **その他の設定**: ノートPCで画面を閉じてもスリープしない設定 (systemd-logind の蓋閉じ動作を `ignore` に変更) と、pacman のロックファイル (`/var/lib/pacman/db.lck`) の削除を切り替えられます。
-- **simdjson互換ガード (自動復旧)**: `cachyupdate` で simdjson の SONAME が変わると、旧 SONAME にリンクされた nodejs が起動不可になり、`selfcode` / `easy-lxd` が止まります。再発防止として、simdjson / nodejs の全 pacman トランザクション後に不足ライブラリを確認する ALPM フック (`99-cachyui-simdjson-guard.hook`、setup.sh が導入) と、UI経由の更新API直後の条件付きチェックで、node が必要とする SONAME を含むキャッシュ済み simdjson へ自動で合わせ直し、サービスを再起動します。node が正常なときは何も行いません (旧版へ戻すと逆に壊れるため)。画面上のボタンは壊れている場合のみ同じ復旧を行う保険用の手動実行です。IgnorePkg は設定しません。
+- **simdjson互換ガード (自動復旧)**: `cachyupdate` で simdjson の SONAME が変わると、旧 SONAME にリンクされた nodejs が起動不可になり、`selfcode` / `easy-lxd` が止まります。再発防止として、simdjson / nodejs の全 pacman トランザクション後に不足ライブラリを確認する ALPM フック (`99-cachyui-simdjson-guard.hook`、setup.sh が導入) と、UI経由の更新API直後の条件付きチェックで、node が必要とする SONAME を含むキャッシュ済み simdjson へ自動で合わせ直し、サービスを再起動します。node が正常なときは何も行いません (旧版へ戻すと逆に壊れるため)。画面上のボタンは壊れている場合のみ同じ復旧を行う保険用の手動実行です。IgnorePkg は設定しません。あわせて、sqlite 更新で LXD (dqlite) が起動時にクラッシュするケースにも対応しています。sqlite / lxd / dqlite のトランザクション後のフック (`99-cachyui-lxd-guard.hook`) と起動時チェック (`cachyui-guard-lxd.service`) で LXD の起動を確認し、クラッシュする場合は LXD データベースをバックアップして旧 sqlite へ戻します。easy-lxd ユニットは `lxd.service` を `After` に含めず、LXD デーモンが落ちていても EasyLXD UI 自体は起動します。
 
 ### 同梱アプリ
 

@@ -249,18 +249,25 @@ else
   cp -a "$TEMP_DIR/." "$APP_DIR/"
 fi
 
-# --- simdjson / nodejs 互換ガード (pacman フック) ---
+# --- simdjson / nodejs / LXD 互換ガード (pacman フック + 起動時チェック) ---
 # cachyupdate で simdjson の SONAME が変わると旧版にリンクされた node が
-# 起動できなくなり selfcode / easy-lxd が止まるため、全 pacman トランザクション
-# 後に不足ライブラリを確認して自動復旧するガードを導入する。
+# 起動できなくなり selfcode / easy-lxd が止まる。また sqlite 等の更新で
+# LXD (dqlite) が起動時にクラッシュすると lxd.service の start-post が
+# 詰まり easy-lxd の起動までブロックされる。
+# 全 pacman トランザクション後のフックと起動時サービスで条件付きに自動復旧する。
 # UI経由でない更新 (デスクトップ版 Cachy-Update / 端末の pacman) でも効く。
-log "Installing simdjson/node guard (pacman hook)..."
+log "Installing simdjson/node/LXD guard (pacman hooks)..."
 mkdir -p /usr/local/lib/cachyui /etc/pacman.d/hooks
 install -m 755 "$APP_DIR/scripts/simdjson-node-guard.sh" /usr/local/lib/cachyui/simdjson-node-guard.sh
 install -m 644 "$APP_DIR/scripts/99-cachyui-simdjson-guard.hook" /etc/pacman.d/hooks/99-cachyui-simdjson-guard.hook
+install -m 644 "$APP_DIR/scripts/99-cachyui-lxd-guard.hook" /etc/pacman.d/hooks/99-cachyui-lxd-guard.hook
+install -m 644 "$APP_DIR/scripts/cachyui-guard-lxd.service" /etc/systemd/system/cachyui-guard-lxd.service
+systemctl daemon-reload
+systemctl enable cachyui-guard-lxd.service >/dev/null 2>&1 \
+  || warn "cachyui-guard-lxd.service の有効化に失敗しました (手動で systemctl enable cachyui-guard-lxd を実行してください)"
 # 本セットアップ自体の pacman -Syu で壊れていればここで直しておく (正常時は無言)
-if ! /usr/local/lib/cachyui/simdjson-node-guard.sh; then
-  warn "simdjson/node ガードで復旧できませんでした。journalctl -t cachyui-simdjson-guard を確認してください"
+if ! /usr/local/lib/cachyui/simdjson-node-guard.sh --lxd-check; then
+  warn "互換ガードで復旧できませんでした。journalctl -t cachyui-simdjson-guard を確認してください"
 fi
 
 # --- データディレクトリ (個人情報はワークスペース外へ) ---
