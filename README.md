@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.5.4**
+現在のバージョン: **v.6.5.5**
+
+## v.6.5.5 の主な変更点
+
+- AIブラウザ操作用の仮想デスクトップ環境のインストールが、PC にログインしていない (ヘッドレス) 環境で「Failed to connect to user scope bus via local transport: そのようなファイルやディレクトリはありません」で失敗する問題を修正しました。`loginctl enable-linger` は次回起動時にユーザーマネージャーを起動するもので実行直後には `/run/user/<uid>/bus` が現れないため、ユーザーサービスを操作する前に system scope で `user@<uid>.service` を起動しバスの出現を待つようにしました。これにより、ログインしなくてもインストールから起動まで完了します (ログイン済みの環境では従来どおりそのまま実行されます)。
 
 ## v.6.5.4 の主な変更点
 

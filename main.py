@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.5.4")
+app = FastAPI(title="cachy-UI", version="v.6.5.5")
 
 
 @app.middleware("http")
@@ -5581,8 +5581,44 @@ def _as_bool(value) -> bool:
     return bool(value)
 
 
+# 照会系コマンド (状態確認のみ)。これらはユーザーマネージャーの起動を試みない
+_USER_SYSTEMCTL_QUERY_ACTIONS = {"is-active", "is-enabled", "is-failed"}
+
+
+async def _ensure_user_manager_running(username: str) -> bool:
+    """ユーザーマネージャー (systemd --user) のバスが利用可能か確認し、必要なら起動する。
+
+    linger を有効化してもユーザーマネージャーは次回起動時に spawn されるため
+    (loginctl man 参照)、ヘッドレス環境では enable-linger 直後でも
+    /run/user/<uid>/bus が存在せず systemctl --user が接続に失敗する。
+    その場合は system scope で user@<uid>.service を起動し、バスの出現を待つ。
+    起動済みなら何もせず True を返す。
+    """
+    uid = _get_user_uid(username)
+    bus_path = f"/run/user/{uid}/bus"
+    if os.path.exists(bus_path):
+        return True
+    r = await run_cmd(_sudo(f"systemctl start user@{uid}.service"), timeout=60)
+    if r["returncode"] != 0:
+        return os.path.exists(bus_path)
+    for _ in range(20):
+        if os.path.exists(bus_path):
+            return True
+        await asyncio.sleep(0.5)
+    return os.path.exists(bus_path)
+
+
 async def _user_systemctl_args(username: str, args: str, timeout: int = 30) -> dict:
-    """プライマリユーザーの user systemd を任意の引数で操作する (linger 済みセッション前提)。"""
+    """プライマリユーザーの user systemd を任意の引数で操作する。
+
+    変更系コマンドでは事前にユーザーマネージャーの起動を確認する
+    (ヘッドレス環境では未ログインのためバスが無いことがある)。
+    照会系 (is-active 等) は起動を試みず、バスが無ければ従来どおり失敗する
+    (状態表示のたびにユーザーマネージャーを起こし直すのを避けるため)。
+    """
+    action = args.strip().split(None, 1)[0] if args.strip() else ""
+    if action not in _USER_SYSTEMCTL_QUERY_ACTIONS:
+        await _ensure_user_manager_running(username)
     r = await run_cmd(f"id -u {shlex.quote(username)}", timeout=5)
     uid = r["stdout"].strip()
     if not uid.isdigit():
@@ -6041,7 +6077,9 @@ async def ai_browser_install():
             return {"success": False, "message": f"ファイルの配置に失敗しました: {e}",
                     **await _ai_browser_status_data()}
 
-        # ヘッドレスでも起動時に自動起動するよう linger を有効化する
+        # ヘッドレスでも起動時に自動起動するよう linger を有効化する。
+        # linger の有効化だけではユーザーマネージャーは起動しない (次回起動時) ため、
+        # 直後の systemctl --user は _user_systemctl_args 側で user@<uid> を起動してから行う。
         linger_r = await run_cmd(
             _sudo(f"loginctl enable-linger {shlex.quote(username)}"), timeout=60)
         linger_ok = linger_r["returncode"] == 0
@@ -6052,7 +6090,7 @@ async def ai_browser_install():
         if started["returncode"] != 0:
             detail = ((started["stderr"] or started["stdout"] or "").strip())[-500:]
             msg = (f"サービス ({AI_BROWSER_UNIT}) の有効化に失敗しました: {detail}。"
-                   "ファイルとパッケージは導入済みです。PC へのログイン後、"
+                   "ファイルとパッケージは導入済みです。PC へのログイン後 (または再起動後)、"
                    "カードの「開始」を押すか手動で有効化してください。")
             if not linger_ok:
                 msg += (f" また linger の有効化にも失敗しています "
