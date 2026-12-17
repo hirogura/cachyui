@@ -2344,7 +2344,7 @@ function renderVncCard(data) {
         TigerVNC (Wayland: w0vncserver / X11: x0vncserver) がこのPCの実画面を配信し、noVNC で操作します。
         CachyOS のリモートデスクトップ設定 (krdp) や SelfRDP の導入は不要で、VNC パスワードは自動生成されて
         サーバー側 (0600) に保存されるため毎回の入力も不要です。新しい公開ポートは作らず、cachy-UI と同じ
-        3355 番経由で接続します (「アプリ/設定」の「noVNC同時表示」と同じ VNC サーバーを共用します)。
+        3355 番経由で接続します (「AIブラウザ」の「noVNC同時表示」と同じ VNC サーバーを共用します)。
         Wayland では初回のみ、このPCの画面に画面共有の許可ダイアログが表示されることがあるため実機で
         「許可」してください (記憶され次回以降は自動接続。許可するまで自動で再接続を試み続けます)。
         表示サイズは「小 (既定) / 中 / 大」ボタンで切り替えられます。
@@ -4412,9 +4412,9 @@ async function installDeepAICode() {
   if (!confirm('DeepAI Codeをインストールしますか？\n\n'
       + 'paru を導入し、AUR の deepai-code-bin をインストールします。\n'
       + '公式サイトから大容量の AppImage をダウンロードするため、時間がかかる場合があります。\n'
-      + '処理はターミナルで実行されます。完了したら「アプリ/設定」タブに戻って「開く」を押してください。')) return;
+      + '処理はターミナルで実行されます。完了したら「AIブラウザ」タブに戻って「開く」を押してください。')) return;
   showDeepAICodeStatus(
-    'ターミナルでインストールを開始します。進捗はターミナルで確認できます。完了後「アプリ/設定」タブに戻って「開く」を押してください。',
+    'ターミナルでインストールを開始します。進捗はターミナルで確認できます。完了後「AIブラウザ」タブに戻って「開く」を押してください。',
     'info');
   // fish 等でも動くよう bash -c に閉じ込める (Chrome / Edge 導入と同じ paru 方式)。
   const installCmd = "bash -c 'sudo pacman -S --noconfirm --needed paru "

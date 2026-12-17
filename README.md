@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.5.2**
+現在のバージョン: **v.6.5.3**
+
+## v.6.5.3 の主な変更点
+
+- v6.5.0 のページ移動に伴い残っていた旧案内文を修正しました。「リモート操作」タブの VNC カードの説明と DeepAI Code のインストール完了メッセージが「アプリ/設定」タブを指していたものを「AIブラウザ」タブに直しています。
 
 ## v.6.5.2 の主な変更点
 
