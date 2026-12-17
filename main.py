@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.5.3")
+app = FastAPI(title="cachy-UI", version="v.6.5.4")
 
 
 @app.middleware("http")
@@ -4842,18 +4842,24 @@ async def deepai_code_open():
     )
     r = await run_cmd(_as_user_cmd(username, inner), timeout=10,
                       extra_env={"HOME": home})
-    if r["returncode"] != 0:
-        detail = (r["stderr"] or r["stdout"] or "").strip()[-300:]
-        return {"success": False,
-                "message": f"DeepAI Code の起動に失敗しました: {detail}"}
+    # AppImage 起動時はラッパーがパイプを掴み続け、起動コマンド側が
+    # タイムアウトしても本体は正常に立ち上がることがある (実機で再現)。
+    # そのため起動コマンドの成否だけで失敗にせず、プロセスの有無で判定する。
+    launch_detail = (r["stderr"] or r["stdout"] or "").strip()[-300:] \
+        if r["returncode"] != 0 else ""
 
     # Electron のメインプロセスができるまで少し待つ (既に動いていれば即成功)。
-    for _ in range(10):
+    for _ in range(20):
         if await _deepai_code_running():
+            where = ("画面は「AIブラウザ」ページの「画面を開く」(noVNC) で確認できます。"
+                     if session_env.get("DISPLAY") == AI_BROWSER_DISPLAY
+                     else "画面は実機、または「リモート操作」タブの SelfRDP で確認できます。")
             return {"success": True,
-                    "message": "DeepAI Code をこのPCのデスクトップで起動しました。"
-                               "画面は実機、または「リモート操作」タブの SelfRDP で確認できます。"}
+                    "message": "DeepAI Code をこのPCのデスクトップで起動しました。" + where}
         await asyncio.sleep(0.5)
+    if launch_detail:
+        return {"success": False,
+                "message": f"DeepAI Code の起動に失敗しました: {launch_detail}"}
 
     tail = ""
     log_r = await run_cmd(f"tail -c 500 {shlex.quote(DEEPAI_CODE_LOG)} 2>/dev/null",
