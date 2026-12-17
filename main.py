@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.2.0")
+app = FastAPI(title="cachy-UI", version="v.6.4.0")
 
 
 @app.middleware("http")
@@ -3458,6 +3458,9 @@ async def speedtest_run():
 # どちらもユーザーの設定 (~/.config/opencode) を参照するため、プライマリ
 # ユーザーとして実行する。秘密情報なのでログには出さず、UI にだけ返す。
 OPENCODE_DESKTOP_SERVE_PORT = 3379
+# 既定ポート。49374 が別ユーザーの opencode 等に占有されている環境では、
+# ユーザーのサービスを別ポート (49375〜) で起動して競合を避ける (後述の
+# _opencode_desktop_pick_port / _ensure_opencode_desktop_healthy_locked)。
 OPENCODE_DESKTOP_LOCAL_PORT = 49374
 _OPENCODE_DESKTOP_LOCK = asyncio.Lock()
 
@@ -3516,10 +3519,109 @@ def _opencode_desktop_installed() -> bool:
     return os.access("/usr/bin/opencode", os.X_OK) or shutil.which("opencode") is not None
 
 
-def _opencode_desktop_healthy_sync(timeout: float = 2.0) -> bool:
-    """127.0.0.1:49374 が HTTP 応答を返すか (401 等のエラー応答も生存扱い)。"""
+def _opencode_desktop_service_config() -> dict:
+    """プライマリユーザーの service.json を読む dict を返す (読めなければ {})。
+
+    パスワード (password) は含むことがあるため、ログや API レスポンスには
+    出さず、port の解決にだけ使う。
+    """
+    _username, home, _shell = get_primary_user()
+    path = os.path.join(home, ".config", "opencode", "service.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _opencode_desktop_configured_port() -> int | None:
+    """service.json に明示されたポート (なければ None)。"""
+    port = _opencode_desktop_service_config().get("port")
+    if isinstance(port, bool) or not isinstance(port, int):
+        return None
+    return port if 1024 < port < 65536 else None
+
+
+def _opencode_desktop_local_port() -> int:
+    """ユーザーの OpenCode サービスの実ポート (設定があればそれ、既定 49374)。"""
+    return _opencode_desktop_configured_port() or OPENCODE_DESKTOP_LOCAL_PORT
+
+
+def _port_is_listening(port: int) -> bool:
+    """ポートが待受中か (同期処理。接続してすぐ閉じる)。"""
+    import socket
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _port_listening_owner(port: int) -> str:
+    """待受中プロセスの所有ユーザー名を返す (同期処理。不明なら空文字列)。"""
+    try:
+        r = subprocess.run(
+            ["ss", "-ltnp", f"sport = :{port}"],
+            capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.search(r"pid=(\d+)", r.stdout or "")
+    if not m:
+        return ""
+    try:
+        return pwd.getpwuid(os.stat(f"/proc/{m.group(1)}").st_uid).pw_name
+    except (OSError, KeyError):
+        return ""
+
+
+async def _opencode_desktop_pick_port(username: str) -> int:
+    """ユーザーのサービスが使うべきポートを決める。
+
+    service.json に port 設定があればそれを優先する。無ければ 49374 が
+    空いている (または同じユーザーのプロセスが握っている) 場合は既定を、
+    別ユーザーのプロセスに占有されている場合は空いている代替ポートを返す。
+    これをしないと、別ユーザーの opencode サービス (例: root で動く
+    別の OpenCode) が 49374 を握っている環境で、ユーザーのサービスが
+    起動できずペアリング発行などが失敗し続ける。
+    """
+    configured = _opencode_desktop_configured_port()
+    if configured:
+        return configured
+    candidates = [OPENCODE_DESKTOP_LOCAL_PORT, *range(49375, 49386)]
+    listening = await asyncio.gather(*[
+        asyncio.to_thread(_port_is_listening, c) for c in candidates])
+    for cand, busy in zip(candidates, listening):
+        if not busy:
+            return cand
+    owner0 = await asyncio.to_thread(
+        _port_listening_owner, OPENCODE_DESKTOP_LOCAL_PORT)
+    if owner0 == username:
+        return OPENCODE_DESKTOP_LOCAL_PORT
+    return candidates[1]
+
+
+async def _opencode_desktop_apply_port(port: int) -> None:
+    """既定以外のポートを選んだ場合に service set port を適用する。"""
+    if port == OPENCODE_DESKTOP_LOCAL_PORT:
+        return
+    if _opencode_desktop_configured_port() == port:
+        return
+    username, home, _shell = get_primary_user()
+    opencode = _opencode_bin()
+    r = await run_cmd(
+        _as_user_cmd(username, f"{opencode} service set port {port}"),
+        timeout=30, extra_env={"HOME": home}, stdin_data="")
+    if r["returncode"] != 0:
+        logging.warning(
+            "OpenCode service set port %s failed: %s", port,
+            (r["stderr"] or r["stdout"] or "").strip()[:200])
+
+
+def _opencode_desktop_healthy_sync(port: int | None = None,
+                                   timeout: float = 2.0) -> bool:
+    """127.0.0.1:<port> が HTTP 応答を返すか (401 等のエラー応答も生存扱い)。"""
+    port = port or _opencode_desktop_local_port()
     req = urllib.request.Request(
-        f"http://127.0.0.1:{OPENCODE_DESKTOP_LOCAL_PORT}/api/info", method="GET")
+        f"http://127.0.0.1:{port}/api/info", method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             resp.read(1)
@@ -3530,36 +3632,66 @@ def _opencode_desktop_healthy_sync(timeout: float = 2.0) -> bool:
         return False
 
 
-async def _opencode_desktop_healthy() -> bool:
-    return await asyncio.to_thread(_opencode_desktop_healthy_sync)
+async def _opencode_desktop_healthy(port: int | None = None) -> bool:
+    return await asyncio.to_thread(_opencode_desktop_healthy_sync, port)
 
 
-async def _opencode_desktop_wait_healthy(seconds: int = 25) -> bool:
+async def _opencode_desktop_wait_healthy(seconds: int = 25,
+                                         port: int | None = None) -> bool:
     for _ in range(seconds):
-        if await _opencode_desktop_healthy():
+        if await _opencode_desktop_healthy(port):
             return True
         await asyncio.sleep(1)
-    return await _opencode_desktop_healthy()
+    return await _opencode_desktop_healthy(port)
+
+
+async def _opencode_desktop_run_service_cli(action: str) -> dict:
+    """プライマリユーザーとして opencode service <action> を実行する共通処理。"""
+    username, home, _shell = get_primary_user()
+    opencode = _opencode_bin()
+    r = await run_cmd(_as_user_cmd(username, f"{opencode} service {action}"),
+                      timeout=60, extra_env={"HOME": home}, stdin_data="")
+    output = (r["stdout"] or r["stderr"] or "").strip()[-500:]
+    return {"success": r["returncode"] == 0, "output": output,
+            "message": output}
 
 
 async def _opencode_desktop_restart_service() -> dict:
     """OpenCode サービスを再起動する (プライマリユーザーとして CLI 経由)。"""
-    username, home, _shell = get_primary_user()
-    opencode = _opencode_bin()
-    r = await run_cmd(_as_user_cmd(username, f"{opencode} service restart"),
-                      timeout=60, extra_env={"HOME": home})
-    output = (r["stdout"] or r["stderr"] or "").strip()[-500:]
-    if r["returncode"] != 0:
-        return {"success": False, "message": output or "OpenCodeサービスの再起動に失敗しました。", "output": output}
-    return {"success": True, "message": "OpenCodeサービスを再起動しました。", "output": output}
+    res = await _opencode_desktop_run_service_cli("restart")
+    if not res["success"]:
+        res["message"] = res["output"] or "OpenCodeサービスの再起動に失敗しました。"
+    else:
+        res["message"] = "OpenCodeサービスを再起動しました。"
+    return res
 
 
-async def _opencode_desktop_kill_wedged_holder() -> bool:
-    """49374 を握っていて HTTP 応答しない opencode プロセスを終了する (あったか)。"""
+async def _opencode_desktop_start_service() -> dict:
+    """OpenCode サービスを起動する (プライマリユーザーとして CLI 経由)。"""
+    res = await _opencode_desktop_run_service_cli("start")
+    if not res["success"]:
+        res["message"] = res["output"] or "OpenCodeサービスの起動に失敗しました。"
+    else:
+        res["message"] = "OpenCodeサービスを起動しました。"
+    return res
+
+
+async def _opencode_desktop_kill_wedged_holder(port: int) -> bool:
+    """<port> を握っていて HTTP 応答しない、同じユーザーの opencode プロセスを終了する (あったか)。
+
+    別ユーザーのプロセスは対象にしない (そちらはポートを変えて回避する)。
+    """
+    username, _home, _shell = get_primary_user()
     r = await run_cmd(
-        f"ss -ltnp 'sport = :{OPENCODE_DESKTOP_LOCAL_PORT}' 2>/dev/null", timeout=10)
+        f"ss -ltnp 'sport = :{port}' 2>/dev/null", timeout=10)
     killed = False
     for pid in sorted(set(re.findall(r"pid=(\d+)", r["stdout"] or ""))):
+        try:
+            owner = pwd.getpwuid(os.stat(f"/proc/{pid}").st_uid).pw_name
+        except (OSError, KeyError):
+            continue
+        if owner != username:
+            continue
         cmd_r = await run_cmd(f"xargs -0 -a /proc/{pid}/cmdline echo 2>/dev/null", timeout=5)
         cmd = cmd_r["stdout"] or ""
         if "opencode" in cmd and "serve" in cmd:
@@ -3572,19 +3704,56 @@ async def _opencode_desktop_kill_wedged_holder() -> bool:
 
 
 async def _ensure_opencode_desktop_healthy_locked() -> bool:
-    """生存確認し、応答しなければ自動再起動して回復させる (呼び出し側でロック取得済み前提)。"""
-    if await _opencode_desktop_healthy():
+    """生存確認し、応答しなければ自動で起動/再起動して回復させる (呼び出し側でロック取得済み前提)。
+
+    サービスが未導入 (service.json 無し) でも、opencode バイナリがあれば
+    起動を試みる。既定ポート 49374 が別ユーザーに占有されている環境では
+    代替ポートを service set してそちらで起動する (pick/apply 参照)。
+    """
+    username, _home, _shell = get_primary_user()
+    port = await _opencode_desktop_pick_port(username)
+    if await _opencode_desktop_healthy(port):
         return True
-    if not _opencode_desktop_installed():
-        return False
-    res = await _opencode_desktop_restart_service()
-    if res.get("success") and await _opencode_desktop_wait_healthy(25):
-        return True
-    if await _opencode_desktop_kill_wedged_holder():
+    await _opencode_desktop_apply_port(port)
+    if _opencode_desktop_installed():
         res = await _opencode_desktop_restart_service()
-        if res.get("success") and await _opencode_desktop_wait_healthy(25):
+    else:
+        res = await _opencode_desktop_start_service()
+    if res.get("success") and await _opencode_desktop_wait_healthy(25, port):
+        return True
+    if await _opencode_desktop_kill_wedged_holder(port):
+        res = await _opencode_desktop_restart_service()
+        if res.get("success") and await _opencode_desktop_wait_healthy(25, port):
             return True
-    return await _opencode_desktop_healthy()
+    return await _opencode_desktop_healthy(port)
+
+
+async def _ensure_opencode_desktop_serve(port: int) -> bool:
+    """Tailscale Serve の 3379 番の転送先が実ポート <port> になっているか合わせる。
+
+    ポートを変更した環境 (49374 占有時の代替ポート等) では、旧い転送先の
+    まま残っているとブラウザが別ユーザーのサービスへ繋がってしまうため、
+    毎回現在の実ポートへ寄せる (設定済みで一致していれば何もしない)。
+    """
+    expected = f"http://127.0.0.1:{port}"
+    current = None
+    ts = await run_cmd("tailscale serve status --json 2>/dev/null", timeout=10)
+    try:
+        cfg = json.loads(ts["stdout"])
+        for name, web in (cfg.get("Web") or {}).items():
+            if not name.endswith(f":{OPENCODE_DESKTOP_SERVE_PORT}"):
+                continue
+            proxy = ((web.get("Handlers") or {}).get("/") or {}).get("Proxy")
+            if proxy:
+                current = proxy
+    except (json.JSONDecodeError, AttributeError, TypeError):
+        current = None
+    if current == expected:
+        return True
+    r = await run_cmd(
+        f"tailscale serve --bg --https={OPENCODE_DESKTOP_SERVE_PORT} {expected}",
+        timeout=30, stdin_data="")
+    return r["returncode"] == 0
 
 
 async def _ensure_opencode_desktop_ready() -> bool:
@@ -3597,9 +3766,10 @@ async def _opencode_desktop_watchdog_once() -> None:
     """導入済みで応答しない場合だけ自動再起動する (起動時・定期確認用)。"""
     if not _opencode_desktop_installed():
         return
-    if await _opencode_desktop_healthy():
+    port = _opencode_desktop_local_port()
+    if await _opencode_desktop_healthy(port):
         return
-    logging.info("OpenCode Desktop (49374) が応答しないため自動再起動します")
+    logging.info("OpenCode Desktop (%s) が応答しないため自動再起動します", port)
     await _ensure_opencode_desktop_ready()
 
 
@@ -3631,28 +3801,52 @@ async def _start_opencode_desktop_watchdog():
 async def opencode_desktop_pair():
     """Web UI サインイン用のペアリングリンクを発行する (1回限り・5分で失効)。"""
     username, home, _shell = get_primary_user()
+    if not (os.access("/usr/bin/opencode", os.X_OK) or shutil.which("opencode")):
+        return {"success": False,
+                "message": "opencode がインストールされていません。"
+                           "「OpenCode Desktopをインストール」を実行してください。"}
     base = await _tailscale_https_url(OPENCODE_DESKTOP_SERVE_PORT)
     if not base:
         return {"success": False,
                 "message": "Tailscale のホスト名を取得できませんでした。Tailscale の接続を確認してください。"}
     base = base.rstrip("/")
-    # サービスが導入済みなら健全性を確認し、固まっていれば自動で再起動してから発行する
-    if _opencode_desktop_installed() and not await _ensure_opencode_desktop_ready():
+    # サービスの健全性を確認し、未起動なら起動する。49374 が別ユーザーに
+    # 占有されている環境では代替ポートで起動し (ensure 参照)、Serve の
+    # 転送先も実ポートへ合わせる。従来は未導入だと確認を飛ばして pair を
+    # 実行していたため、別ユーザーのサービスに繋げようとして失敗していた。
+    if not await _ensure_opencode_desktop_ready():
         return {"success": False,
-                "message": "OpenCodeサービスが応答しませんでした (自動再起動を試みましたが回復しませんでした)。"
-                           "「再起動」ボタンを押すか、しばらく待ってから再試行してください。"}
+                "message": "OpenCodeサービスを起動できませんでした。"
+                           "(49374 が別プロセスに使われている場合は別ポートでの起動も試みますが、"
+                           "それでも回復しませんでした)。"
+                           "「OpenCode Desktopをインストール」を再実行するか、"
+                           "ターミナルで opencode service status を確認してください。"}
+    if not await _ensure_opencode_desktop_serve(_opencode_desktop_local_port()):
+        return {"success": False,
+                "message": f"Tailscale Serve の {OPENCODE_DESKTOP_SERVE_PORT} 番の転送設定に失敗しました。"
+                           "「OpenCode Desktopをインストール」を再実行してください。"}
     opencode = _opencode_bin()
     r = await run_cmd(
         _as_user_cmd(username, f"{opencode} pair --url {shlex.quote(base)}"),
-        timeout=30, extra_env={"HOME": home},
+        timeout=60, extra_env={"HOME": home}, stdin_data="",
     )
     combined = ((r["stdout"] or "") + "\n" + (r["stderr"] or "")).strip()
-    urls = re.findall(r"https?://[^\s'\"<>]+", combined)
+    all_urls = re.findall(r"https?://[^\s'\"<>]+", combined)
+    urls = [u for u in all_urls
+            if u.startswith(base) or "/auth" in u or "token" in u or "pair" in u]
+    if not urls:
+        urls = all_urls
     if r["returncode"] == 0 and urls:
         # トークン付きリンクはベース URL より長いため、最長のものを採用する。
         link = max(urls, key=len).rstrip(".,;)")
         return {"success": True, "link": link}
-    return {"success": False, "message": combined[-500:] or "ペアリングリンクを取得できませんでした"}
+    # 失敗時はスタックトレースの末尾ではなく Error 行を優先して返す
+    err_lines = [ln.strip() for ln in combined.splitlines()
+                 if re.search(r"\bError\b", ln)]
+    detail = err_lines[-1] if err_lines else combined[-300:]
+    return {"success": False,
+            "message": "ペアリングリンクを取得できませんでした。"
+                       + (f" ({detail})" if detail else "")}
 
 
 @app.get("/api/opencode-desktop/password")
@@ -3677,60 +3871,53 @@ async def opencode_desktop_password():
 @app.get("/api/opencode-desktop/url")
 async def opencode_desktop_url():
     """Tailscale Serve 経由の OpenCode Web UI URL を返す。"""
-    # Serve が未設定のときに URL だけ返すと、ブラウザで
-    # 「このサーバーにアクセスできません」になって原因が分からない。
-    ts = await run_cmd("tailscale serve status --json 2>/dev/null", timeout=5)
-    try:
-        cfg = json.loads(ts["stdout"])
-        tcp = (cfg.get("TCP") or {}).get(str(OPENCODE_DESKTOP_SERVE_PORT))
-        web = any(f":{OPENCODE_DESKTOP_SERVE_PORT}" in name
-                  for name in (cfg.get("Web") or {}))
-        if not tcp and not web:
-            # インストールはターミナルへの投入だが、opencode service status が
-            # 標準入力を読み後続の serve 設定行が届いていないことがある (fish で再現)。
-            # バックエンド (root) から設定し直し、再インストールなしで開けるようにする。
-            r = await run_cmd(
-                f"tailscale serve --bg --https={OPENCODE_DESKTOP_SERVE_PORT} http://127.0.0.1:49374",
-                timeout=20, stdin_data="")
-            if r["returncode"] != 0:
-                detail = ((r["stderr"] or r["stdout"] or "").strip())[-300:]
-                return {"success": False,
-                        "message": f"Tailscale Serve の {OPENCODE_DESKTOP_SERVE_PORT} 番が設定されていません。"
-                                   "「OpenCode Desktopをインストール」を再実行してください。"
-                                   + (f" (serve 設定の失敗: {detail})" if detail else "")}
-    except (json.JSONDecodeError, AttributeError, TypeError):
-        pass  # 設定を読めない場合はホスト名から URL を返す (従来動作)
-
     # サービスが固まっている場合はここで自動再起動してから URL を返す
-    # (「開く」を押すだけで接続できるようにする。健全なら即座に戻る)
-    await _ensure_opencode_desktop_ready()
+    # (「開く」を押すだけで接続できるようにする。健全なら即座に戻る)。
+    # 49374 が別ユーザーに占有されている環境では代替ポートで起動し、
+    # Serve の転送先も実ポートへ合わせる。
+    healthy = await _ensure_opencode_desktop_ready()
+    if not await _ensure_opencode_desktop_serve(_opencode_desktop_local_port()):
+        return {"success": False,
+                "message": f"Tailscale Serve の {OPENCODE_DESKTOP_SERVE_PORT} 番の転送設定に失敗しました。"
+                           "「OpenCode Desktopをインストール」を再実行してください。"}
 
     url = await _tailscale_https_url(OPENCODE_DESKTOP_SERVE_PORT)
     if not url:
         return {"success": False,
                 "message": "Tailscale のホスト名を取得できませんでした。Tailscale の接続を確認してください。"}
-    return {"success": True, "url": url}
+    return {"success": True, "url": url, "healthy": healthy,
+            "local_port": _opencode_desktop_local_port()}
 
 
 @app.post("/api/opencode-desktop/restart")
 async def opencode_desktop_restart():
     """OpenCode のバックグラウンドサービスを再起動し、HTTP 応答するまで確認する。"""
     async with _OPENCODE_DESKTOP_LOCK:
+        # 未起動/別ポート環境でも実ポートで起動できるよう、まず健全化する
+        if not await _ensure_opencode_desktop_healthy_locked():
+            return {"success": False,
+                    "message": "OpenCodeサービスを起動できませんでした。"
+                               "「OpenCode Desktopをインストール」を再実行するか、"
+                               "ターミナルで opencode service status を確認してください。",
+                    "output": ""}
+        port = _opencode_desktop_local_port()
         res = await _opencode_desktop_restart_service()
         if not res.get("success"):
             return {"success": False,
                     "message": res.get("message") or "OpenCodeサービスの再起動に失敗しました。",
                     "output": res.get("output", "")}
-        healthy = await _opencode_desktop_wait_healthy(25)
-        if not healthy and await _opencode_desktop_kill_wedged_holder():
+        healthy = await _opencode_desktop_wait_healthy(25, port)
+        if not healthy and await _opencode_desktop_kill_wedged_holder(port):
             # 応答しない既存プロセスがポートを握っていた場合は終了させて再起動し直す
             res2 = await _opencode_desktop_restart_service()
             if res2.get("success"):
-                healthy = await _opencode_desktop_wait_healthy(25)
+                healthy = await _opencode_desktop_wait_healthy(25, port)
+        await _ensure_opencode_desktop_serve(port)
         message = "OpenCodeサービスを再起動しました。"
         if not healthy:
             message += " (まだ応答がありません。しばらく待ってから「開く」を試してください)"
-        return {"success": True, "message": message, "output": res.get("output", ""), "healthy": healthy}
+        return {"success": True, "message": message, "output": res.get("output", ""),
+                "healthy": healthy, "local_port": port}
 
 
 # --- OpenCode Desktop: 最小化で起動する (KWin ウィンドウルール) ---
@@ -4145,13 +4332,13 @@ def _write_private_file(path: Path, data: bytes, username: str) -> None:
     _chown_user(str(path), username)
 
 
-def _ensure_opencode_novnc_password(username: str, home: str) -> str:
+def _ensure_vnc_password_files(username: str, config_dir: Path) -> str:
     """VNC パスワード (平文と vncpasswd 形式) を用意して平文を返す (同期処理)。
 
-    平文は分割ページ (同一オリジン) から noVNC のフラグメント経由で
-    渡すために 0600 で保持する。vncpasswd 形式は w0vncserver が読む。
+    平文は同一オリジンのページから noVNC のフラグメント経由で渡すために
+    0600 で保持する。vncpasswd 形式は VNC サーバー (w0vncserver / x11vnc) が読む。
+    vncpasswd コマンドが無い環境では x11vnc -storepasswd で代替生成する。
     """
-    config_dir = _opencode_novnc_config_dir(home)
     config_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(config_dir, 0o700)
     _chown_user(str(config_dir), username)
@@ -4166,26 +4353,53 @@ def _ensure_opencode_novnc_password(username: str, home: str) -> str:
         password = "".join(secrets.choice(alphabet) for _ in range(16))
         _write_private_file(plain_path, (password + "\n").encode(), username)
     if regenerated or not passwd_path.is_file() or passwd_path.stat().st_size == 0:
-        vncpasswd = shutil.which("vncpasswd") or "/usr/sbin/vncpasswd"
-        proc = subprocess.run(
-            [vncpasswd, "-f"], input=(password + "\n").encode("utf-8"),
-            capture_output=True, timeout=10,
-        )
-        if proc.returncode != 0 or not proc.stdout:
-            detail = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
-            raise OSError(f"vncpasswd によるパスワードファイル生成に失敗しました: {detail}")
-        _write_private_file(passwd_path, proc.stdout, username)
-    logging.info("OpenCode noVNC password file ready at %s", passwd_path)
+        vncpasswd = shutil.which("vncpasswd")
+        if vncpasswd is None and Path("/usr/sbin/vncpasswd").is_file():
+            vncpasswd = "/usr/sbin/vncpasswd"
+        if vncpasswd:
+            proc = subprocess.run(
+                [vncpasswd, "-f"], input=(password + "\n").encode("utf-8"),
+                capture_output=True, timeout=10,
+            )
+            if proc.returncode != 0 or not proc.stdout:
+                detail = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
+                raise OSError(f"vncpasswd によるパスワードファイル生成に失敗しました: {detail}")
+            _write_private_file(passwd_path, proc.stdout, username)
+        else:
+            x11vnc_bin = shutil.which("x11vnc")
+            if not x11vnc_bin:
+                raise OSError("vncpasswd / x11vnc のどちらも見つからず、"
+                              "VNC パスワードファイルを作成できません")
+            proc = subprocess.run(
+                [x11vnc_bin, "-storepasswd", password, str(passwd_path)],
+                capture_output=True, timeout=10,
+            )
+            if proc.returncode != 0 or not passwd_path.is_file():
+                detail = (proc.stderr or proc.stdout or b"").decode(
+                    "utf-8", errors="replace").strip()
+                raise OSError(f"x11vnc -storepasswd によるパスワードファイル生成に失敗しました: {detail}")
+            _write_private_file(passwd_path, passwd_path.read_bytes(), username)
+    logging.info("VNC password file ready at %s", passwd_path)
     return password
 
 
-def _read_opencode_novnc_password(home: str) -> str:
+def _ensure_opencode_novnc_password(username: str, home: str) -> str:
+    """実画面用 noVNC の VNC パスワードを用意する (同期処理)。"""
+    return _ensure_vnc_password_files(username, _opencode_novnc_config_dir(home))
+
+
+def _read_vnc_password_file(config_dir: Path) -> str:
     """保存済み VNC パスワード平文を読む (無ければ空文字列)。"""
-    plain_path = _opencode_novnc_config_dir(home) / "vnc-password"
+    plain_path = config_dir / "vnc-password"
     try:
         return plain_path.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         return ""
+
+
+def _read_opencode_novnc_password(home: str) -> str:
+    """保存済み VNC パスワード平文を読む (無ければ空文字列)。"""
+    return _read_vnc_password_file(_opencode_novnc_config_dir(home))
 
 
 def _opencode_novnc_port_listening(port: int) -> bool:
@@ -4396,9 +4610,8 @@ async def remotedesktop_novnc_status():
             "port": OPENCODE_NOVNC_VNC_PORT}
 
 
-@app.websocket(OPENCODE_NOVNC_PREFIX + "/websockify")
-async def opencode_novnc_websockify(websocket: WebSocket):
-    """noVNC の WebSocket をローカル VNC (127.0.0.1:5910) の TCP へ中継する。
+async def _relay_websocket_to_tcp(websocket: WebSocket, port: int) -> None:
+    """noVNC の WebSocket をローカル VNC の TCP へ中継する共通処理。
 
     websockify プロセスは立てず、cachy-UI が同一オリジンで中継する
     (VM Manager の websockify 中継と同じ方式。サブプロトコルも揃える)。
@@ -4410,8 +4623,7 @@ async def opencode_novnc_websockify(websocket: WebSocket):
     await websocket.accept(subprotocol=subprotocol)
     writer = None
     try:
-        reader, writer = await asyncio.open_connection(
-            "127.0.0.1", OPENCODE_NOVNC_VNC_PORT)
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
 
         async def ws_to_tcp():
             while True:
@@ -4441,7 +4653,7 @@ async def opencode_novnc_websockify(websocket: WebSocket):
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
     except Exception as exc:
-        logging.info("OpenCode noVNC relay closed: %s", exc)
+        logging.info("noVNC relay closed (port=%s): %s", port, exc)
     finally:
         if writer is not None:
             try:
@@ -4454,11 +4666,16 @@ async def opencode_novnc_websockify(websocket: WebSocket):
             pass
 
 
-@app.get(OPENCODE_NOVNC_PREFIX + "/{asset_path:path}")
-async def opencode_novnc_asset(asset_path: str):
-    """同梱 noVNC 資産を cachy-UI と同一オリジンで配信する。"""
+@app.websocket(OPENCODE_NOVNC_PREFIX + "/websockify")
+async def opencode_novnc_websockify(websocket: WebSocket):
+    """noVNC の WebSocket をローカル VNC (127.0.0.1:5910) の TCP へ中継する。"""
+    await _relay_websocket_to_tcp(websocket, OPENCODE_NOVNC_VNC_PORT)
+
+
+def _novnc_asset_response(prefix: str, asset_path: str):
+    """同梱 noVNC 資産を cachy-UI と同一オリジンで配信する共通処理。"""
     if not asset_path:
-        return RedirectResponse(url=f"{OPENCODE_NOVNC_PREFIX}/vnc.html")
+        return RedirectResponse(url=f"{prefix}/vnc.html")
     base = _opencode_novnc_asset_dir().resolve()
     target = (base / asset_path).resolve()
     if target != base and base not in target.parents:
@@ -4481,6 +4698,12 @@ async def opencode_novnc_asset(asset_path: str):
         target, media_type=media_type,
         headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
     )
+
+
+@app.get(OPENCODE_NOVNC_PREFIX + "/{asset_path:path}")
+async def opencode_novnc_asset(asset_path: str):
+    """同梱 noVNC 資産を cachy-UI と同一オリジンで配信する。"""
+    return _novnc_asset_response(OPENCODE_NOVNC_PREFIX, asset_path)
 
 
 # ============================================================
@@ -5352,8 +5575,8 @@ def _as_bool(value) -> bool:
     return bool(value)
 
 
-async def _user_systemctl(username: str, action: str) -> dict:
-    """プライマリユーザーの user systemd で KDE Connect を操作する。"""
+async def _user_systemctl_args(username: str, args: str, timeout: int = 30) -> dict:
+    """プライマリユーザーの user systemd を任意の引数で操作する (linger 済みセッション前提)。"""
     r = await run_cmd(f"id -u {shlex.quote(username)}", timeout=5)
     uid = r["stdout"].strip()
     if not uid.isdigit():
@@ -5364,9 +5587,15 @@ async def _user_systemctl(username: str, action: str) -> dict:
         f"DBUS_SESSION_BUS_ADDRESS={shlex.quote('unix:path=' + runtime + '/bus')} "
     )
     return await run_cmd(
-        _as_user_cmd(username, f"{env_prefix}systemctl --user {action} {KDECONNECT_USER_UNIT}"),
-        timeout=30,
+        _as_user_cmd(username, f"{env_prefix}systemctl --user {args}"),
+        timeout=timeout,
     )
+
+
+async def _user_systemctl(username: str, action: str) -> dict:
+    """プライマリユーザーの user systemd で KDE Connect を操作する。"""
+    return await _user_systemctl_args(
+        username, f"{action} {KDECONNECT_USER_UNIT}")
 
 
 async def _security_status() -> dict:
@@ -5495,6 +5724,493 @@ async def security_kdeconnect(req: Request):
     return {"success": True,
             "message": "KDE Connect を無効にしました (サービス停止・自動起動マスク・UFW 許可削除)。",
             **await _security_status()}
+
+
+# ============================================================
+# 7.6b デスクトップ環境 (AIブラウザ操作用の最小仮想画面)
+# ============================================================
+# デスクトップ環境のない (CUI) PC に、フルデスクトップを入れずに
+# 「AI が操作する headed Chromium + 人間が noVNC で同じ画面を見る」環境を作る。
+# 構成は同梱ランチャー scripts/ai-browser-env.sh が担い、順序は
+#   Xvfb (:99, 1280x800) → openbox → fcitx5 → chromium → x11vnc
+# Chromium はプロファイル (~/.config/chromium-ai) を永続化し、
+# CDP を 127.0.0.1:9222 で公開する (Playwright 等の AI エージェントが接続)。
+# x11vnc は 127.0.0.1:5999 のみに待受し、パスワード認証する。
+# noVNC の配信と WebSocket 中継は実画面用 noVNC (/novnc-desktop) と同じく
+# cachy-UI が同一オリジン (/ai-novnc) で行うため、websockify プロセスや
+# 新しい公開ポートは作らない (SSH 転送も不要で Tailscale 経由でそのまま開ける)。
+# サービスはプライマリユーザーの user systemd ユニット
+# (cachyui-ai-browser.service、oneshot + RemainAfterExit) で管理し、
+# linger を有効化してログインなしでも起動時に自動起動する。
+AI_BROWSER_DISPLAY = ":99"
+AI_BROWSER_VNC_PORT = int(os.environ.get("AI_BROWSER_VNC_PORT", "5999"))
+AI_BROWSER_CDP_PORT = int(os.environ.get("AI_BROWSER_CDP_PORT", "9222"))
+AI_BROWSER_UNIT = "cachyui-ai-browser.service"
+AI_BROWSER_SCRIPT_NAME = "cachyui-ai-browser.sh"
+AI_BROWSER_PACKAGES = (
+    "xorg-server-xvfb", "openbox", "chromium", "x11vnc",
+    "noto-fonts-cjk", "fcitx5", "fcitx5-mozc",
+)
+AI_NOVNC_PREFIX = "/ai-novnc"
+AI_BROWSER_SCRIPT_SRC = BASE_DIR / "scripts" / "ai-browser-env.sh"
+AI_BROWSER_UNIT_CONTENT = """[Unit]
+Description=Cachy-UI AI browser virtual desktop (Xvfb :99 + Chromium + x11vnc)
+After=default.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%h/.local/bin/cachyui-ai-browser.sh start
+ExecStop=%h/.local/bin/cachyui-ai-browser.sh stop
+TimeoutStartSec=180
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target
+"""
+_ai_browser_lock = asyncio.Lock()
+
+
+def _ai_browser_config_dir(home: str) -> Path:
+    return Path(home) / ".config" / "cachyui-ai-browser"
+
+
+def _ai_browser_script_path(home: str) -> Path:
+    return Path(home) / ".local" / "bin" / AI_BROWSER_SCRIPT_NAME
+
+
+def _ai_browser_unit_path(home: str) -> Path:
+    return Path(home) / ".config" / "systemd" / "user" / AI_BROWSER_UNIT
+
+
+def _ai_browser_cdp_ok() -> bool:
+    """CDP (127.0.0.1:9222/json/version) が Chromium の応答を返すか (同期処理)。"""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(
+                f"http://127.0.0.1:{AI_BROWSER_CDP_PORT}/json/version",
+                timeout=2) as resp:
+            return resp.status == 200 and b'"Browser"' in resp.read(4096)
+    except Exception:
+        return False
+
+
+async def _ai_browser_status_data() -> dict:
+    """AIブラウザ用デスクトップ環境のパッケージ/サービス/稼働状態を返す。"""
+    username, home, _shell = get_primary_user()
+    checks = await asyncio.gather(*[
+        run_cmd(f"pacman -Q {pkg} 2>/dev/null", timeout=10)
+        for pkg in AI_BROWSER_PACKAGES
+    ])
+    packages = {pkg: r["returncode"] == 0
+                for pkg, r in zip(AI_BROWSER_PACKAGES, checks)}
+    packages_installed = all(packages.values())
+
+    unit_installed = _ai_browser_unit_path(home).is_file()
+    script_path = _ai_browser_script_path(home)
+    script_installed = script_path.is_file() and os.access(script_path, os.X_OK)
+    linger = Path(f"/var/lib/systemd/linger/{username}").is_file()
+
+    unit_state = ""
+    unit_enabled = False
+    if unit_installed:
+        state_r, enabled_r = await asyncio.gather(
+            _user_systemctl_args(username, f"is-active {AI_BROWSER_UNIT}"),
+            _user_systemctl_args(username, f"is-enabled {AI_BROWSER_UNIT}"),
+        )
+        unit_state = state_r["stdout"].strip()
+        unit_enabled = enabled_r["stdout"].strip() == "enabled"
+
+    cdp_ok, vnc_listening = await asyncio.gather(
+        asyncio.to_thread(_ai_browser_cdp_ok),
+        asyncio.to_thread(_opencode_novnc_port_listening, AI_BROWSER_VNC_PORT),
+    )
+    return {
+        "installed": packages_installed and unit_installed and script_installed,
+        "packages_installed": packages_installed,
+        "packages": packages,
+        "unit_installed": unit_installed,
+        "script_installed": script_installed,
+        "unit_state": unit_state,
+        "unit_enabled": unit_enabled,
+        "linger": linger,
+        "running": bool(cdp_ok and vnc_listening),
+        "cdp": bool(cdp_ok),
+        "vnc_listening": bool(vnc_listening),
+        "display": AI_BROWSER_DISPLAY,
+        "vnc_port": AI_BROWSER_VNC_PORT,
+        "cdp_port": AI_BROWSER_CDP_PORT,
+        "cdp_url": f"http://127.0.0.1:{AI_BROWSER_CDP_PORT}",
+        "profile_dir": str(Path(home) / ".config" / "chromium-ai"),
+        "config_dir": str(_ai_browser_config_dir(home)),
+        "script_path": str(script_path),
+        "unit": AI_BROWSER_UNIT,
+        "user": username,
+    }
+
+
+def _ensure_user_dir(path: Path, home: str, username: str) -> None:
+    """ディレクトリを作成し、ホーム配下の親を含めて所有者をユーザーに戻す (同期処理)。"""
+    path.mkdir(parents=True, exist_ok=True)
+    cur = path
+    home_path = Path(home)
+    while True:
+        _chown_user(str(cur), username)
+        if cur == home_path or cur.parent == cur:
+            break
+        cur = cur.parent
+
+
+def _install_ai_browser_files(username: str, home: str) -> None:
+    """ランチャースクリプト / user ユニット / 運用メモを配置する (同期処理)。"""
+    if not AI_BROWSER_SCRIPT_SRC.is_file():
+        raise OSError(f"同梱ランチャーが見つかりません: {AI_BROWSER_SCRIPT_SRC}")
+
+    script_path = _ai_browser_script_path(home)
+    _ensure_user_dir(script_path.parent, home, username)
+    fd = os.open(script_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o755)
+    try:
+        os.write(fd, AI_BROWSER_SCRIPT_SRC.read_bytes())
+    finally:
+        os.close(fd)
+    os.chmod(script_path, 0o755)
+    _chown_user(str(script_path), username)
+
+    unit_path = _ai_browser_unit_path(home)
+    _ensure_user_dir(unit_path.parent, home, username)
+    fd = os.open(unit_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        os.write(fd, AI_BROWSER_UNIT_CONTENT.encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.chmod(unit_path, 0o644)
+    _chown_user(str(unit_path), username)
+
+    readme_path = Path(home) / "AI_BROWSER_README.md"
+    readme = f"""# AIブラウザ操作用デスクトップ環境 (cachy-UI)
+
+デスクトップ環境のない PC 上の仮想画面で、Chromium を headed で動かす最小構成です。
+AI エージェントと人間が同じブラウザセッションを共有できます。
+
+## 構成
+
+- 仮想ディスプレイ: Xvfb `DISPLAY={AI_BROWSER_DISPLAY}` (1280x800) + openbox
+- ブラウザ: Chromium (プロファイル永続化: `~/.config/chromium-ai`)
+- CDP: `http://127.0.0.1:{AI_BROWSER_CDP_PORT}` (AI エージェント接続用 /json/version)
+- VNC: x11vnc `127.0.0.1:{AI_BROWSER_VNC_PORT}` (localhost のみ / パスワード認証)
+- noVNC: cachy-UI が同一オリジンで配信・中継する (`/ai-novnc/`)。
+  公開ポートは増えず、Tailscale 経由で cachy-UI を開けばそのまま画面が見られます。
+- 日本語入力: fcitx5 + mozc (GTK_IM_MODULE=fcitx 等をランチャーが設定)
+
+## 操作
+
+cachy-UI の「アプリ/設定」>「デスクトップ環境」カードのボタンで行えます。
+手動で行う場合:
+
+```
+~/.local/bin/cachyui-ai-browser.sh start    # 起動
+~/.local/bin/cachyui-ai-browser.sh stop     # 停止
+~/.local/bin/cachyui-ai-browser.sh status   # 状態確認
+systemctl --user restart {AI_BROWSER_UNIT}  # サービスとして再起動
+journalctl --user -u {AI_BROWSER_UNIT}      # ログ
+```
+
+サービスは linger 有効化済みのユーザーサービスとして PC 起動時に自動起動します。
+
+## 人間が画面を見る方法
+
+cachy-UI のカードの「画面を開く」ボタン (noVNC) を押すのが基本です
+(VNC パスワードは自動で渡されます)。
+SSH のポートフォワードで見る場合は次も使えます:
+
+```
+ssh -L {AI_BROWSER_VNC_PORT}:127.0.0.1:{AI_BROWSER_VNC_PORT} <user>@<host>
+# → VNC クライアントで 127.0.0.1:{AI_BROWSER_VNC_PORT} へ接続
+```
+
+## AI エージェントからの接続
+
+```
+DISPLAY={AI_BROWSER_DISPLAY}
+CDP エンドポイント: http://127.0.0.1:{AI_BROWSER_CDP_PORT}
+```
+
+(Playwright 等は既存の Chromium に connect_over_cdp でつないでください)
+
+## VNC パスワード
+
+`~/.config/cachyui-ai-browser/` に自動生成して保存しています (0600):
+
+- `vnc-password`: 平文 (cachy-UI の noVNC 自動ログイン用)
+- `vncpasswd`: x11vnc が読む形式
+
+変更は cachy-UI カードの「パスワード再生成」ボタンで行えます
+(再生成するとサービスも再起動します)。平文を直接編集した場合は
+`vncpasswd` 側も合わせて作り直してください
+(`x11vnc -storepasswd <パスワード> ~/.config/cachyui-ai-browser/vncpasswd`)。
+
+## 確認コマンド
+
+```
+curl -s http://127.0.0.1:{AI_BROWSER_CDP_PORT}/json/version
+ss -tlnp | grep -E ':{AI_BROWSER_VNC_PORT}|:{AI_BROWSER_CDP_PORT}'
+```
+"""
+    fd = os.open(readme_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        os.write(fd, readme.encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.chmod(readme_path, 0o644)
+    _chown_user(str(readme_path), username)
+
+
+def _delete_ai_browser_password_files(home: str) -> None:
+    """VNC パスワードファイル2点を削除する (同期処理。再生成用)。"""
+    config_dir = _ai_browser_config_dir(home)
+    for name in ("vnc-password", "vncpasswd"):
+        (config_dir / name).unlink(missing_ok=True)
+
+
+async def _wait_ai_browser_ready(attempts: int = 30) -> bool:
+    """CDP と VNC の両方が応答するまで待つ (最大 attempts 秒)。"""
+    for _ in range(attempts):
+        cdp_ok = await asyncio.to_thread(_ai_browser_cdp_ok)
+        if cdp_ok and await asyncio.to_thread(
+                _opencode_novnc_port_listening, AI_BROWSER_VNC_PORT):
+            return True
+        await asyncio.sleep(1)
+    return False
+
+
+def _ai_browser_user_error(username: str) -> str | None:
+    """デスクトップ環境を動かせるユーザーでなければ理由文を返す。"""
+    try:
+        uid = pwd.getpwnam(username).pw_uid
+    except KeyError:
+        return f"ユーザー {username} が見つかりません。"
+    if username == "root" or uid < 1000:
+        return ("ログインユーザーを特定できませんでした。"
+                "root では仮想デスクトップを起動しないため中止します。")
+    return None
+
+
+def _ai_browser_busy_payload() -> dict:
+    return {"success": False,
+            "message": "AIブラウザ用デスクトップ環境の処理が実行中のため、完了後に再試行してください。"}
+
+
+@app.get("/api/ai-browser/status")
+async def ai_browser_status():
+    """AIブラウザ用デスクトップ環境の状態を返す。"""
+    return await _ai_browser_status_data()
+
+
+@app.post("/api/ai-browser/install")
+async def ai_browser_install():
+    """パッケージ導入 + ランチャー/ユニット配置 + linger 有効化 + 起動を行う。"""
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, home, _shell = get_primary_user()
+        err = _ai_browser_user_error(username)
+        if err:
+            return {"success": False, "message": err,
+                    **await _ai_browser_status_data()}
+
+        r = await run_cmd(
+            _sudo("pacman -S --noconfirm --needed " + " ".join(AI_BROWSER_PACKAGES)),
+            timeout=1800)
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-500:]
+            return {"success": False,
+                    "message": f"パッケージの導入に失敗しました: {detail}",
+                    **await _ai_browser_status_data()}
+
+        try:
+            await asyncio.to_thread(_install_ai_browser_files, username, home)
+            await asyncio.to_thread(
+                _ensure_vnc_password_files, username, _ai_browser_config_dir(home))
+        except (OSError, subprocess.SubprocessError) as e:
+            return {"success": False, "message": f"ファイルの配置に失敗しました: {e}",
+                    **await _ai_browser_status_data()}
+
+        # ヘッドレスでも起動時に自動起動するよう linger を有効化する
+        linger_r = await run_cmd(
+            _sudo(f"loginctl enable-linger {shlex.quote(username)}"), timeout=60)
+        linger_ok = linger_r["returncode"] == 0
+
+        await _user_systemctl_args(username, "daemon-reload", timeout=60)
+        started = await _user_systemctl_args(
+            username, f"enable --now {AI_BROWSER_UNIT}", timeout=240)
+        if started["returncode"] != 0:
+            detail = ((started["stderr"] or started["stdout"] or "").strip())[-500:]
+            msg = (f"サービス ({AI_BROWSER_UNIT}) の有効化に失敗しました: {detail}。"
+                   "ファイルとパッケージは導入済みです。PC へのログイン後、"
+                   "カードの「開始」を押すか手動で有効化してください。")
+            if not linger_ok:
+                msg += (f" また linger の有効化にも失敗しています "
+                        f"(`loginctl enable-linger {username}` を手動で実行してください)。")
+            return {"success": False, "message": msg,
+                    **await _ai_browser_status_data()}
+
+        ready = await _wait_ai_browser_ready()
+        status = await _ai_browser_status_data()
+        msg = "AIブラウザ用デスクトップ環境をインストールし、起動しました。"
+        if not linger_ok:
+            msg += (f" ただし linger の有効化に失敗したため、自動起動は"
+                    f"ログイン時に限られます (`loginctl enable-linger {username}` を手動実行してください)。")
+        if ready:
+            msg += " 「画面を開く」で noVNC を表示できます。"
+        else:
+            msg += (f" ただしまだ応答を確認できませんでした。"
+                    f"`journalctl --user -u {AI_BROWSER_UNIT}` でログを確認してください。")
+        return {"success": True, "message": msg, **status}
+
+
+@app.post("/api/ai-browser/start")
+async def ai_browser_start():
+    """AIブラウザ用デスクトップ環境のサービスを開始する。"""
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, home, _shell = get_primary_user()
+        err = _ai_browser_user_error(username)
+        if err:
+            return {"success": False, "message": err,
+                    **await _ai_browser_status_data()}
+        if not _ai_browser_unit_path(home).is_file():
+            return {"success": False,
+                    "message": "まだインストールされていません。「インストール」を押してください。",
+                    **await _ai_browser_status_data()}
+        await _user_systemctl_args(username, "daemon-reload", timeout=60)
+        r = await _user_systemctl_args(
+            username, f"start {AI_BROWSER_UNIT}", timeout=240)
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-500:]
+            return {"success": False, "message": f"起動に失敗しました: {detail}",
+                    **await _ai_browser_status_data()}
+        ready = await _wait_ai_browser_ready()
+        status = await _ai_browser_status_data()
+        if ready:
+            return {"success": True, "message": "AIブラウザ用デスクトップ環境を起動しました。",
+                    **status}
+        return {"success": False,
+                "message": ("サービスは開始されましたが、CDP/VNC の応答を確認できませんでした。"
+                            f"`journalctl --user -u {AI_BROWSER_UNIT}` でログを確認してください。"),
+                **status}
+
+
+@app.post("/api/ai-browser/stop")
+async def ai_browser_stop():
+    """AIブラウザ用デスクトップ環境のサービスを停止する。"""
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, _home, _shell = get_primary_user()
+        r = await _user_systemctl_args(
+            username, f"stop {AI_BROWSER_UNIT}", timeout=180)
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-500:]
+            return {"success": False, "message": f"停止に失敗しました: {detail}",
+                    **await _ai_browser_status_data()}
+        return {"success": True,
+                "message": "AIブラウザ用デスクトップ環境を停止しました。",
+                **await _ai_browser_status_data()}
+
+
+@app.post("/api/ai-browser/restart")
+async def ai_browser_restart():
+    """AIブラウザ用デスクトップ環境のサービスを再起動する。"""
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, _home, _shell = get_primary_user()
+        r = await _user_systemctl_args(
+            username, f"restart {AI_BROWSER_UNIT}", timeout=300)
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-500:]
+            return {"success": False, "message": f"再起動に失敗しました: {detail}",
+                    **await _ai_browser_status_data()}
+        ready = await _wait_ai_browser_ready()
+        status = await _ai_browser_status_data()
+        if ready:
+            return {"success": True,
+                    "message": "AIブラウザ用デスクトップ環境を再起動しました。", **status}
+        return {"success": False,
+                "message": ("再起動しましたが、CDP/VNC の応答を確認できませんでした。"
+                            f"`journalctl --user -u {AI_BROWSER_UNIT}` でログを確認してください。"),
+                **status}
+
+
+@app.post("/api/ai-browser/password-reset")
+async def ai_browser_password_reset():
+    """VNC パスワードを再生成する (稼働中ならサービスも再起動する)。"""
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, home, _shell = get_primary_user()
+        err = _ai_browser_user_error(username)
+        if err:
+            return {"success": False, "message": err,
+                    **await _ai_browser_status_data()}
+        if not _ai_browser_unit_path(home).is_file():
+            return {"success": False,
+                    "message": "まだインストールされていません。「インストール」を押してください。",
+                    **await _ai_browser_status_data()}
+        try:
+            await asyncio.to_thread(_delete_ai_browser_password_files, home)
+            await asyncio.to_thread(
+                _ensure_vnc_password_files, username, _ai_browser_config_dir(home))
+        except (OSError, subprocess.SubprocessError) as e:
+            return {"success": False, "message": f"パスワードの再生成に失敗しました: {e}",
+                    **await _ai_browser_status_data()}
+
+        state_r = await _user_systemctl_args(
+            username, f"is-active {AI_BROWSER_UNIT}")
+        if state_r["stdout"].strip() == "active":
+            r = await _user_systemctl_args(
+                username, f"restart {AI_BROWSER_UNIT}", timeout=300)
+            if r["returncode"] != 0:
+                detail = ((r["stderr"] or r["stdout"] or "").strip())[-300:]
+                return {"success": False,
+                        "message": f"パスワードは再生成しましたが再起動に失敗しました: {detail}",
+                        **await _ai_browser_status_data()}
+            await _wait_ai_browser_ready()
+            msg = "VNC パスワードを再生成し、サービスを再起動しました（旧パスワードは無効です）。"
+        else:
+            msg = "VNC パスワードを再生成しました（旧パスワードは無効です）。次回の起動時から使われます。"
+        return {"success": True, "message": msg,
+                **await _ai_browser_status_data()}
+
+
+@app.get("/api/ai-browser/novnc-password")
+async def ai_browser_novnc_password():
+    """仮想画面用 noVNC へ自動入力するための VNC パスワードを返す。
+
+    実画面用パスワードとは別に ~/.config/cachyui-ai-browser/ (0600) で
+    管理する。パスワード自体は URL には載せず、ページ側がフラグメント
+    経由で noVNC に渡す。
+    """
+    _username, home, _shell = get_primary_user()
+    password = await asyncio.to_thread(
+        _read_vnc_password_file, _ai_browser_config_dir(home))
+    if not password:
+        return {"success": False,
+                "message": "VNCパスワードがまだありません。「インストール」を押して準備してください。"}
+    return {"success": True, "password": password}
+
+
+@app.websocket(AI_NOVNC_PREFIX + "/websockify")
+async def ai_browser_novnc_websockify(websocket: WebSocket):
+    """仮想画面用 noVNC の WebSocket を x11vnc (127.0.0.1:5999) へ中継する。"""
+    await _relay_websocket_to_tcp(websocket, AI_BROWSER_VNC_PORT)
+
+
+@app.get(AI_NOVNC_PREFIX + "/{asset_path:path}")
+async def ai_browser_novnc_asset(asset_path: str):
+    """同梱 noVNC 資産を cachy-UI と同一オリジンで配信する (仮想画面用)。"""
+    return _novnc_asset_response(AI_NOVNC_PREFIX, asset_path)
 
 
 # ============================================================

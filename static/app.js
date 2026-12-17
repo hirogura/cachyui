@@ -3754,6 +3754,7 @@ async function loadAppsPage() {
   await loadDblock();
   await loadSimdjsonDowngrade();
   await loadSecuritySettings();
+  await loadAiBrowserStatus();
 }
 
 // --- Webアプリ: Ookla Speedtest CLI ---
@@ -4013,25 +4014,37 @@ async function installOpenCodeDesktop() {
     + '> "$HOME/.config/autostart/opencode-desktop.desktop"';
   // PATH の先頭に古い CLI (service 無し) が残っていても動くように pacman 版を優先する。
   // bash 固有の代入・コマンド置換を sh -c 内に閉じ込み、fish 等にも貼り付けられるようにする。
-  // 既に 49374 が待ち受けていたらそのサービスそのものを使う。ここで service stop すると
+  // 49374 が同じユーザーのサービスに使われていたらそのまま使う。ここで service stop すると
   // cachy-UI 自身の opencode サービスまで止まり、後続の Serve 設定まで到達しない。
+  // 別ユーザーのプロセス (例: root の opencode) が握っている場合は、ユーザーの
+  // サービスを別ポート 49376 で起動し、Serve の転送先もそちらにする
+  // (占有を無視して既存扱いするとペアリング発行などが別人サービスに繋がり失敗するため)。
+  // Serve 設定は PORT 変数を使うため sh -c 内でまとめて行う。成否に縛られないよう `;` で接続する。
   const asUser = (cmd) => `sudo -u "${principal.username}" `
     + `env HOME="${principal.home}" `
     + (principal.runtime_dir ? `XDG_RUNTIME_DIR="${principal.runtime_dir}" ` : '')
     + cmd;
   const serviceCmd = "sh -c '"
-    + 'B=/usr/bin/opencode; [ -x "$B" ] || B=opencode; '
-    + 'if ss -ltn "sport = :49374" 2>/dev/null | grep -q ":49374"; then '
+    + 'B=/usr/bin/opencode; [ -x "$B" ] || B=opencode; PORT=49374; '
+    + 'OWN=$(sudo ss -ltnp "sport = :49374" 2>/dev/null | grep -o "pid=[0-9]*" | head -1 | cut -d= -f2 | xargs -r ps -o user= -p 2>/dev/null | tr -d " "); '
+    + `if [ "$OWN" = "${principal.username}" ]; then `
     + '  echo "ポート 49374 は既に待ち受け中です。既存のサービスを利用します。"; '
-    + 'else '
+    + 'elif [ -n "$OWN" ]; then '
+    // 既に別ポート設定がある (再インストール時) ならそれを優先し、ポートをぶらさない。
+    + '  CUR=$(' + asUser('"$B" service get port < /dev/null 2>/dev/null') + ' | grep -o "[0-9][0-9]*" | head -1); '
+    + '  if [ -n "$CUR" ]; then PORT=$CUR; else PORT=49376; ' + asUser('"$B" service set port $PORT < /dev/null; ') + 'fi; '
+    + '  echo "ポート 49374 は別ユーザー ($OWN) のプロセスが使用中のため、ポート $PORT で起動します。"; '
     // </dev/null を付けないと service status が端末の標準入力を読み、後続コマンドを消費する。
+    + asUser('"$B" service start < /dev/null; ')
+    + 'else '
     + asUser('"$B" service start < /dev/null; ')
     + 'fi; '
     + asUser('"$B" service status < /dev/null || true')
+    + '; sudo tailscale serve --bg --https=3379 http://127.0.0.1:$PORT; '
+    + 'sudo tailscale serve status'
     + "'";
-  // 1行で送る。複数行にすると fish では実行中コマンドが端末入力を読み込み、後続行の
-  // tailscale serve 設定がシェルに届かず未設定になる (実機で再現)。serve 設定は
-  // サービスの成否に縛られないよう `;` で接続する。
+  // 1行で送る。複数行にすると fish では実行中コマンドが端末入力を読み込み、後続行が
+  // シェルに届かず未設定になる (実機で再現)。
   const installCmd = [
     'sudo pacman -Syu --noconfirm',
     'sudo pacman -S --noconfirm --needed opencode opencode-desktop',
@@ -4039,8 +4052,7 @@ async function installOpenCodeDesktop() {
     autostartCmd,
     serviceCmd,
   ].join(' && ')
-    + '; sudo tailscale serve --bg --https=3379 http://127.0.0.1:49374'
-    + '; sudo tailscale serve status\n';
+    + '\n';
 
   await sendToTerminal(
     installCmd,
@@ -4797,6 +4809,187 @@ async function setKdeConnect(enable) {
       : 'KDE Connect を無効にしますか？\n\nサービスを停止して自動起動をマスクし、UFW の 1714:1764 許可を削除します。',
     `KDE Connect を${enable ? '有効' : '無効'}化中...`
   );
+}
+
+// --- 設定: デスクトップ環境 (AIブラウザ操作用の仮想画面) ---
+const AI_BROWSER_BUTTON_IDS = [
+  'btn-ai-browser-install', 'btn-ai-browser-start', 'btn-ai-browser-stop',
+  'btn-ai-browser-restart', 'btn-ai-browser-open', 'btn-ai-browser-password',
+];
+let aiBrowserLastStatus = null;
+
+function aiBrowserSetButtonsDisabled(disabled) {
+  AI_BROWSER_BUTTON_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = disabled;
+  });
+}
+
+async function loadAiBrowserStatus() {
+  const badgeEl = document.getElementById('ai-browser-badge');
+  if (!badgeEl) return;
+  badgeEl.innerHTML = '<span class="badge badge-other">確認中...</span>';
+  try {
+    const resp = await fetch('/api/ai-browser/status');
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderAiBrowserStatus(data);
+  } catch (e) {
+    aiBrowserLastStatus = null;
+    badgeEl.innerHTML = '<span class="badge badge-other">不明</span>';
+    const detailEl = document.getElementById('ai-browser-detail');
+    if (detailEl) detailEl.textContent = `状態取得エラー: ${e.message}`;
+  }
+}
+
+function renderAiBrowserStatus(data) {
+  aiBrowserLastStatus = data;
+  const badgeEl = document.getElementById('ai-browser-badge');
+  const detailEl = document.getElementById('ai-browser-detail');
+  const installed = data.installed === true;
+  const unitInstalled = data.unit_installed === true;
+  const running = data.running === true;
+  const unitActive = data.unit_state === 'active';
+
+  if (badgeEl) {
+    if (running) {
+      badgeEl.innerHTML = '<span class="badge badge-active">稼働中</span>';
+    } else if (installed && unitActive) {
+      badgeEl.innerHTML = '<span class="badge badge-warn">応答なし</span>';
+    } else if (installed) {
+      badgeEl.innerHTML = '<span class="badge badge-other">導入済み・停止中</span>';
+    } else if (unitInstalled || data.packages_installed) {
+      badgeEl.innerHTML = '<span class="badge badge-warn">未完了</span>';
+    } else {
+      badgeEl.innerHTML = '<span class="badge badge-other">未導入</span>';
+    }
+  }
+
+  if (detailEl) {
+    const parts = [];
+    const missing = Object.entries(data.packages || {})
+      .filter(([, ok]) => !ok).map(([name]) => name);
+    if (missing.length) parts.push(`未導入パッケージ: ${missing.join(', ')}`);
+    if (unitInstalled) {
+      parts.push(`サービス: ${data.unit_state || '不明'} / 自動起動: ${data.unit_enabled ? '有効' : '無効'} / linger: ${data.linger ? '有効' : '無効'}`);
+    } else if (!missing.length) {
+      parts.push('サービスはまだ登録されていません。「インストール」で登録して起動します。');
+    }
+    if (running || unitActive) {
+      parts.push(`CDP: ${data.cdp_url || ''} / DISPLAY=${data.display || ':99'} / VNC: 127.0.0.1:${data.vnc_port || 5999}`);
+      parts.push(`プロファイル: ${data.profile_dir || ''}`);
+    }
+    detailEl.textContent = parts.join(' / ');
+  }
+
+  const setBtn = (id, disabled) => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = disabled;
+  };
+  setBtn('btn-ai-browser-install', running);
+  setBtn('btn-ai-browser-start', !unitInstalled || running || unitActive);
+  setBtn('btn-ai-browser-stop', !unitActive && !running);
+  setBtn('btn-ai-browser-restart', !unitInstalled);
+  setBtn('btn-ai-browser-open', !running);
+  setBtn('btn-ai-browser-password', !unitInstalled);
+}
+
+async function runAiBrowserAction(url, statusId, fallback, confirmMessage, busyMessage) {
+  if (confirmMessage && !confirm(confirmMessage)) return false;
+  const statusEl = document.getElementById(statusId);
+  if (statusEl) {
+    statusEl.className = 'status-msg show info';
+    statusEl.innerHTML = '<span class="spinner"></span> ' + (busyMessage || '処理中...');
+  }
+  aiBrowserSetButtonsDisabled(true);
+  try {
+    const resp = await fetch(url, { method: 'POST' });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    if (statusEl) {
+      statusEl.className = `status-msg show ${data.success ? 'success' : 'error'}`;
+      statusEl.textContent = data.message || fallback;
+    }
+    showStatus(data.message || fallback, data.success ? 'success' : 'error');
+    if (data.installed !== undefined || data.packages) {
+      renderAiBrowserStatus(data);
+    } else if (data.success) {
+      await loadAiBrowserStatus();
+    }
+    return !!data.success;
+  } catch (e) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = `エラー: ${e.message}`;
+    }
+    return false;
+  } finally {
+    aiBrowserSetButtonsDisabled(false);
+    if (aiBrowserLastStatus) renderAiBrowserStatus(aiBrowserLastStatus);
+  }
+}
+
+async function installAiBrowser() {
+  return runAiBrowserAction(
+    '/api/ai-browser/install',
+    'ai-browser-status', 'AIブラウザ用デスクトップ環境をインストールしました。',
+    'AIブラウザ操作用の仮想デスクトップ環境をインストールしますか？\n\n'
+      + 'pacman で次を導入します (数分かかります):\n'
+      + 'xorg-server-xvfb / openbox / chromium / x11vnc / noto-fonts-cjk / fcitx5 / fcitx5-mozc\n\n'
+      + 'あわせてランチャーとユーザーサービスを登録し、linger を有効化して起動します。'
+      + 'Chromium のプロファイルは ~/.config/chromium-ai に保存されます。',
+    'インストール中... (パッケージ導入に数分かかります)'
+  );
+}
+
+async function startAiBrowser() {
+  return runAiBrowserAction(
+    '/api/ai-browser/start',
+    'ai-browser-status', 'AIブラウザ用デスクトップ環境を起動しました。',
+    null,
+    '起動中...'
+  );
+}
+
+async function stopAiBrowser() {
+  return runAiBrowserAction(
+    '/api/ai-browser/stop',
+    'ai-browser-status', 'AIブラウザ用デスクトップ環境を停止しました。',
+    'AIブラウザ用デスクトップ環境を停止しますか？\n\n'
+      + 'Chromium を終了します (ログイン状態はプロファイルに保持されます)。',
+    '停止中...'
+  );
+}
+
+async function restartAiBrowser() {
+  return runAiBrowserAction(
+    '/api/ai-browser/restart',
+    'ai-browser-status', 'AIブラウザ用デスクトップ環境を再起動しました。',
+    null,
+    '再起動中...'
+  );
+}
+
+async function resetAiBrowserPassword() {
+  return runAiBrowserAction(
+    '/api/ai-browser/password-reset',
+    'ai-browser-status', 'VNC パスワードを再生成しました。',
+    'VNC パスワードを再生成しますか？\n\n'
+      + '旧パスワードは無効になります。稼働中の場合はサービスも再起動します。',
+    'パスワードを再生成中...'
+  );
+}
+
+function openAiBrowserScreen() {
+  const statusEl = document.getElementById('ai-browser-status');
+  if (!aiBrowserLastStatus || !aiBrowserLastStatus.running) {
+    if (statusEl) {
+      statusEl.className = 'status-msg show error';
+      statusEl.textContent = '仮想画面が起動していません。「開始」を押してから開いてください。';
+    }
+    return;
+  }
+  window.open(location.origin + '/static/ai-browser-screen.html', '_blank');
 }
 
 async function loadAppsStatus() {
