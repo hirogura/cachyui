@@ -90,6 +90,8 @@ function switchTab(tab) {
     loadSnapperPage();
   } else if (tab === 'apps') {
     loadAppsPage();
+  } else if (tab === 'ai-browser') {
+    loadAiBrowserPage();
   } else if (tab === 'remotedesktop') {
     loadRemoteDesktopPage();
   } else if (tab === 'selfcode') {
@@ -3746,14 +3748,18 @@ async function loadAppsPage() {
   await loadKdePowerSaving();
   await loadKdeDesktopSession();
   await loadKdePsdBpftune();
-  await loadOpenCodeDesktopMinimize();
   await loadVentoyUI();
-  await loadDeepAICode();
   await loadSpeedtestStatus();
   await loadLidSwitch();
   await loadDblock();
   await loadSimdjsonDowngrade();
   await loadSecuritySettings();
+}
+
+// --- AIブラウザページ (OpenCode Desktop / DeepAI Code / デスクトップ環境) ---
+async function loadAiBrowserPage() {
+  await loadOpenCodeDesktopMinimize();
+  await loadDeepAICode();
   await loadAiBrowserStatus();
 }
 
