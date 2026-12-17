@@ -19,6 +19,7 @@
   <span><b>AIブラウザ用仮想画面</b>（noVNC）— Chromium の手動ログインや二段階認証はこちらで操作します</span>
   <span class="spacer"></span>
   <button id="btn-reload" type="button">再接続</button>
+  <button id="btn-zenkaku" type="button" title="IMEのオン/オフ (半角/全角キー)">半角/全角</button>
   <button id="btn-full" type="button">全画面</button>
 </div>
 <iframe id="frame" title="AIブラウザ用仮想画面"></iframe>
@@ -59,6 +60,13 @@
   });
 
   document.getElementById("btn-reload").addEventListener("click", load);
+  // 半角/全角キー (XK_Zenkaku_Hankaku = 0xff2a) を noVNC へ送信して IME を切り替える。
+  document.getElementById("btn-zenkaku").addEventListener("click", function () {
+    if (frame && frame.contentWindow) {
+      frame.contentWindow.postMessage(
+        { type: "cachy-novnc-send-key", keysym: 0xff2a, code: "" }, location.origin);
+    }
+  });
   document.getElementById("btn-full").addEventListener("click", function () {
     if (frame.requestFullscreen) frame.requestFullscreen().catch(function(){});
   });

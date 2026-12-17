@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.5.1**
+現在のバージョン: **v.6.5.2**
+
+## v.6.5.2 の主な変更点
+
+- 「AIブラウザ用仮想画面」(noVNC) と「noVNC同時表示」画面の上部バーに「半角/全角」ボタンを追加しました。押すと半角/全角キー (Zenkaku_Hankaku) のキー入力を noVNC 経由で送信し、fcitx5/mozc の IME オン/オフを切り替えられます。手元のキーボードに半角/全角キーが無い場合やモバイル表示でも、クリックで切り替えが可能です。
 
 ## v.6.5.1 の主な変更点
 
