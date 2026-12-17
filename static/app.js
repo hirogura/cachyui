@@ -4820,7 +4820,8 @@ async function setKdeConnect(enable) {
 // --- 設定: デスクトップ環境 (AIブラウザ操作用の仮想画面) ---
 const AI_BROWSER_BUTTON_IDS = [
   'btn-ai-browser-install', 'btn-ai-browser-start', 'btn-ai-browser-stop',
-  'btn-ai-browser-restart', 'btn-ai-browser-open', 'btn-ai-browser-password',
+  'btn-ai-browser-disable', 'btn-ai-browser-restart', 'btn-ai-browser-open',
+  'btn-ai-browser-password',
 ];
 let aiBrowserLastStatus = null;
 
@@ -4895,6 +4896,7 @@ function renderAiBrowserStatus(data) {
   setBtn('btn-ai-browser-install', running);
   setBtn('btn-ai-browser-start', !unitInstalled || running || unitActive);
   setBtn('btn-ai-browser-stop', !unitActive && !running);
+  setBtn('btn-ai-browser-disable', !unitInstalled || (!data.unit_enabled && !running));
   setBtn('btn-ai-browser-restart', !unitInstalled);
   setBtn('btn-ai-browser-open', !running);
   setBtn('btn-ai-browser-password', !unitInstalled);
@@ -4964,6 +4966,17 @@ async function stopAiBrowser() {
     'AIブラウザ用デスクトップ環境を停止しますか？\n\n'
       + 'Chromium を終了します (ログイン状態はプロファイルに保持されます)。',
     '停止中...'
+  );
+}
+
+async function disableAiBrowser() {
+  return runAiBrowserAction(
+    '/api/ai-browser/disable',
+    'ai-browser-status', 'AIブラウザ用デスクトップ環境の自動起動を無効化しました。',
+    'AIブラウザ用デスクトップ環境の自動起動を無効化して停止しますか？\n\n'
+      + '次回のPC起動時にも自動で上がらなくなります（「停止」と違い、自動起動の設定自体を外します）。'
+      + '再び自動起動させるには「開始」を押してください。',
+    '無効化中...'
   );
 }
 

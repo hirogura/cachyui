@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.5.0")
+app = FastAPI(title="cachy-UI", version="v.6.5.1")
 
 
 @app.middleware("http")
@@ -6070,7 +6070,7 @@ async def ai_browser_install():
 
 @app.post("/api/ai-browser/start")
 async def ai_browser_start():
-    """AIブラウザ用デスクトップ環境のサービスを開始する。"""
+    """AIブラウザ用デスクトップ環境のサービスを開始する (自動起動も有効化する)。"""
     if _ai_browser_lock.locked():
         return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
     async with _ai_browser_lock:
@@ -6084,8 +6084,10 @@ async def ai_browser_start():
                     "message": "まだインストールされていません。「インストール」を押してください。",
                     **await _ai_browser_status_data()}
         await _user_systemctl_args(username, "daemon-reload", timeout=60)
+        # start ではなく enable --now にし、「無効化」で自動起動を切った状態からでも
+        # 「開始」を押すだけで自動起動込みで復帰できるようにする。
         r = await _user_systemctl_args(
-            username, f"start {AI_BROWSER_UNIT}", timeout=240)
+            username, f"enable --now {AI_BROWSER_UNIT}", timeout=240)
         if r["returncode"] != 0:
             detail = ((r["stderr"] or r["stdout"] or "").strip())[-500:]
             return {"success": False, "message": f"起動に失敗しました: {detail}",
@@ -6093,7 +6095,8 @@ async def ai_browser_start():
         ready = await _wait_ai_browser_ready()
         status = await _ai_browser_status_data()
         if ready:
-            return {"success": True, "message": "AIブラウザ用デスクトップ環境を起動しました。",
+            return {"success": True,
+                    "message": "AIブラウザ用デスクトップ環境を起動しました (自動起動も有効です)。",
                     **status}
         return {"success": False,
                 "message": ("サービスは開始されましたが、CDP/VNC の応答を確認できませんでした。"
@@ -6116,6 +6119,34 @@ async def ai_browser_stop():
                     **await _ai_browser_status_data()}
         return {"success": True,
                 "message": "AIブラウザ用デスクトップ環境を停止しました。",
+                **await _ai_browser_status_data()}
+
+
+@app.post("/api/ai-browser/disable")
+async def ai_browser_disable():
+    """AIブラウザ用デスクトップ環境の自動起動を無効化して停止する。
+
+    「停止」との違いは自動起動 (enable) も解除すること。linger 自体は
+    維持する (他のユーザーサービスへの影響を避けるため)。
+    再び自動起動させるには「開始」(enable --now) を押す。
+    """
+    if _ai_browser_lock.locked():
+        return {**_ai_browser_busy_payload(), **await _ai_browser_status_data()}
+    async with _ai_browser_lock:
+        username, home, _shell = get_primary_user()
+        if not _ai_browser_unit_path(home).is_file():
+            return {"success": False,
+                    "message": "まだインストールされていません。「インストール」を押してください。",
+                    **await _ai_browser_status_data()}
+        r = await _user_systemctl_args(
+            username, f"disable --now {AI_BROWSER_UNIT}", timeout=180)
+        if r["returncode"] != 0:
+            detail = ((r["stderr"] or r["stdout"] or "").strip())[-500:]
+            return {"success": False, "message": f"無効化に失敗しました: {detail}",
+                    **await _ai_browser_status_data()}
+        return {"success": True,
+                "message": "AIブラウザ用デスクトップ環境の自動起動を無効化し、停止しました。"
+                           "再び自動起動させるには「開始」を押してください。",
                 **await _ai_browser_status_data()}
 
 
