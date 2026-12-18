@@ -3,7 +3,12 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.6.0**
+現在のバージョン: **v.6.7.0**
+
+## v.6.7.0 の主な変更点
+
+- Ventoy-UI を v0.7.0 に上げ、Windows 11 26H2 (26300) のOOBEで「国または地域」「キーボードレイアウト」「2つ目のキーボードレイアウトを追加しますか？」で止まる問題を修正しました。v0.6.0 で追加した specialize 側の `Microsoft-Windows-International-Core` は地域設定画面を表示させる原因になるため外し、ロケール4項目はoobeSystemでのみ指定するようにしました。あわせてspecializeのRunSynchronousでデバイスセットアップ地域 `DeviceRegion=122` (日本)・`BypassNRO=1` と `C:\Windows\System32\oobe\info\oobe.xml` 既定値 (言語1041/地域122/キーボード0411:00000411) をOOBE開始前に先行設定し、`ventoy.json` には `VTOY_WIN11_BYPASS_NRO` とテンプレート自動選択 `autosel: 1` を追加しました。
+- VM Manager (v2.8.0) の新規VM作成時の既定マシンタイプを QEMU 11.2 (`pc-q35-11.2`) に変更しました。作成フォームでは候補に `pc-q35-11.2` がある場合にそれが初期選択され、XML生成時のフォールバック既定値も `pc-q35-11.2` に統一しました (ホストのQEMUが11.2未満の場合は従来どおり最新のQ35が初期選択されます)。
 
 ## v.6.6.0 の主な変更点
 

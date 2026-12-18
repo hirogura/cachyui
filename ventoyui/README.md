@@ -1,4 +1,4 @@
-# ventoy-ui v0.6.0
+# ventoy-ui v0.7.0
 
 CachyOS (デスクトップ環境なし) で Webブラウザから Ventoy USB を作成するための Web-UI。
 GUI相当の設定をブラウザから行える。
@@ -38,6 +38,13 @@ GUI相当の設定をブラウザから行える。
   (未マウント時はUSB自動検出)。スクリプトの確認プロンプトには自動で `y` と回答し、
   複数ISOがある場合は対象ファイル名の指定が必要 (空欄時は `Windows11_Client_x64〜` を自動優先)。
   作成状態 (`ventoy/ventoy.json` / `ventoy/autounattend.xml` の有無) はカード5でマウント中にカード内で確認できる
+- 26H2 (26300) のOOBEで「国または地域」「キーボードレイアウト」「2つ目のキーボードレイアウト」で
+  止まらないようにする: ロケール4項目 (Input/System/UI/UserLocale = ja-JP系) はoobeSystemでのみ指定し
+  (specializeに置くと地域設定画面が表示されるため置かない)、specializeのRunSynchronousで
+  デバイスセットアップ地域 `DeviceRegion=122` (日本)・`BypassNRO=1` と
+  `C:\Windows\System32\oobe\info\oobe.xml` 既定値 (言語1041/地域122/キーボード0411:00000411) を
+  OOBE開始前に先行設定する。`ventoy.json` には `VTOY_WIN11_BYPASS_NRO` と
+  テンプレート自動選択 `autosel: 1` も入れる
 
 ## 5. ISOイメージダウンロード
 

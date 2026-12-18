@@ -62,12 +62,14 @@ write_json() {
     cat > "$mnt/ventoy/ventoy.json" << EOF
 {
     "control": [
-        { "VTOY_WIN11_BYPASS_CHECK": "1" }
+        { "VTOY_WIN11_BYPASS_CHECK": "1" },
+        { "VTOY_WIN11_BYPASS_NRO": "1" }
     ],
     "auto_install": [
         {
             "image": "/$iso",
-            "template": "/ventoy/autounattend.xml"
+            "template": "/ventoy/autounattend.xml",
+            "autosel": 1
         }
     ]
 }
@@ -99,15 +101,31 @@ write_xml() {
 <Order>1</Order>
 <Path>reg add HKLM\SYSTEM\CurrentControlSet\Control\BitLocker /v PreventDeviceEncryption /t REG_DWORD /d 1 /f</Path>
 </RunSynchronousCommand>
+<!-- 26H2のOOBE「国または地域を選択してください」をスキップするため、specialize段階で
+     デバイスセットアップ地域 (DeviceRegion, GeoID 122=日本) を先に確定させる。
+     oobeSystemのInternational-Coreだけでは新しいOOBE (CxOOBE) は地域画面をスキップしないため、
+     Schneegans/DSOptimizer生成器がPE適用時に行うDeviceRegion事前設定と等価の処理をここで行う -->
+<RunSynchronousCommand wcm:action="add">
+<Order>2</Order>
+<Path>reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion" /v DeviceRegion /t REG_DWORD /d 122 /f</Path>
+</RunSynchronousCommand>
+<!-- ネットワークなしでもローカルアカウントでOOBEを完了できるようにする (VentoyのBYPASS_NROと二重で効かせる) -->
+<RunSynchronousCommand wcm:action="add">
+<Order>3</Order>
+<Path>reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v BypassNRO /t REG_DWORD /d 1 /f</Path>
+</RunSynchronousCommand>
+<!-- 26H2のOOBEが参照する oobe.xml の既定値 (言語1041=ja-JP / 地域122=日本 / キーボード0411:00000411) を配置する。
+     これにより「キーボードレイアウトを選択してください」「2つ目のキーボードレイアウトを追加しますか?」も
+     ja-JP前提で確定し、画面自体が出る場合は初期選択が日本語になる -->
+<RunSynchronousCommand wcm:action="add">
+<Order>4</Order>
+<Path>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[IO.Directory]::CreateDirectory('C:\Windows\System32\oobe\info'); [IO.File]::WriteAllText('C:\Windows\System32\oobe\info\oobe.xml', '&lt;FirstExperience&gt;&lt;oobe&gt;&lt;defaults&gt;&lt;language&gt;1041&lt;/language&gt;&lt;location&gt;122&lt;/location&gt;&lt;keyboard&gt;0411:00000411&lt;/keyboard&gt;&lt;/defaults&gt;&lt;/oobe&gt;&lt;/FirstExperience&gt;')"</Path>
+</RunSynchronousCommand>
 </RunSynchronous>
 </component>
-<!-- specialize段階でインストール先の言語・キーボードをja-JPに確定する (未指定だとOOBEで聞かれる) -->
-<component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-<InputLocale>0411:00000411</InputLocale>
-<SystemLocale>ja-JP</SystemLocale>
-<UILanguage>ja-JP</UILanguage>
-<UserLocale>ja-JP</UserLocale>
-</component>
+<!-- specializeにInternational-Coreを置くとOOBEの地域設定画面が表示される (Microsoft Learn:
+     言語設定をspecializeで行った場合はRegional Settings pageが表示される) ため置かない。
+     言語・ロケール4項目はoobeSystem側でのみ指定する (Schneegans生成器と同じ構成) -->
 <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 <ComputerName>*</ComputerName>
 <TimeZone>Tokyo Standard Time</TimeZone>
@@ -115,12 +133,13 @@ write_xml() {
 </settings>
 <settings pass="oobeSystem">
 <!-- OOBEの「国・キーボード・第2キーボードを追加しますか?」画面をスキップするには
-     windowsPEではなくoobeSystem側のInternational-Coreでロケールを指定する必要がある -->
+     windowsPEではなくoobeSystem側のInternational-Coreでロケールを指定する必要がある。
+     項目は生成器 (Schneegans/DSOptimizer) の実績構成と同じ4項目のみとし、
+     UILanguageFallback (自己参照のja-JP) は入れない -->
 <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 <InputLocale>0411:00000411</InputLocale>
 <SystemLocale>ja-JP</SystemLocale>
 <UILanguage>ja-JP</UILanguage>
-<UILanguageFallback>ja-JP</UILanguageFallback>
 <UserLocale>ja-JP</UserLocale>
 </component>
 <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -257,6 +276,7 @@ main() {
     echo ""
     echo "※ ventoy.json の image は「/$ISO_NAME」に設定しました。"
     echo "※ 起動時にこのドライブを選択すると Windows 11 が自動インストールされます。"
+    echo "※ 26H2ではOOBEの国・キーボード選択をスキップするため、specializeでDeviceRegion (日本=122) と oobe.xml 既定値を先行設定し、ロケール4項目はoobeSystemでのみ指定します。"
 }
 
 main "$@"

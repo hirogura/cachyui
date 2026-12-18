@@ -25,6 +25,8 @@
         <div class="form-group">
             <label>マシンタイプ</label>
             <select name="machine" {% if is_active %}disabled{% endif %}>
+                <option value="pc-q35-11.2" {% if vm_config.machine == 'pc-q35-11.2' %}selected{% endif %}>pc-q35-11.2</option>
+                <option value="pc-q35-11.1" {% if vm_config.machine == 'pc-q35-11.1' %}selected{% endif %}>pc-q35-11.1</option>
                 <option value="pc-q35-10.2" {% if vm_config.machine == 'pc-q35-10.2' %}selected{% endif %}>pc-q35-10.2</option>
                 <option value="pc-q35-9.1" {% if vm_config.machine == 'pc-q35-9.1' %}selected{% endif %}>pc-q35-9.1</option>
                 <option value="pc-q35-9.0" {% if vm_config.machine == 'pc-q35-9.0' %}selected{% endif %}>pc-q35-9.0</option>

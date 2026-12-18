@@ -148,7 +148,11 @@ def _define_xml(conn, xml_str):
 # また secboot ファームウェアは requires-smm のため <smm state='on'/> が必須で、
 # 対象マシンは pc-q35-* のみに限られる (i440fx では define 失敗する)。
 # ============================================================
-SECURE_BOOT_Q35_HINT = "Secure BootにはQ35マシンタイプが必要です（例: pc-q35-11.1）"
+# 新規VM作成時の既定マシンタイプ (QEMU 11.2)。ホスト側のQEMUがこの版未満の場合、
+# 作成フォームでは候補から選ばれた最新Q35がブラウザ既定となり、XML生成時のフォールバックも
+# この値になるため、QEMU 11.2導入後に既定が切り替わる。
+DEFAULT_MACHINE_TYPE = "pc-q35-11.2"
+SECURE_BOOT_Q35_HINT = f"Secure BootにはQ35マシンタイプが必要です（例: {DEFAULT_MACHINE_TYPE}）"
 
 
 def _want_secure_boot(config):
@@ -1253,7 +1257,7 @@ def _build_edit_xml(config):
         return None
     memory_kb = memory_mb * 1024
     arch = config.get("arch", "x86_64")
-    machine = config.get("machine", "pc-q35-10.2")
+    machine = config.get("machine", DEFAULT_MACHINE_TYPE)
     uefi = config.get("uefi", False)
     if _want_secure_boot(config) and _secure_boot_machine_error(machine):
         return None
@@ -2167,6 +2171,7 @@ def vm_create():
             hostdevs=[],
             usb_devices=[],
             machine_types=[],
+            default_machine=DEFAULT_MACHINE_TYPE,
         )
     storage_pools = []
     for pname in conn.listStoragePools():
@@ -2296,6 +2301,7 @@ def vm_create():
         hostdevs=hostdevs,
         usb_devices=usb_devices,
         machine_types=machine_types,
+        default_machine=DEFAULT_MACHINE_TYPE,
     )
 
 
@@ -2394,7 +2400,7 @@ def _build_vm_xml(config):
     memory_kb = memory_mb * 1024
 
     arch = config.get("arch", "x86_64")
-    machine = config.get("machine", "pc-q35-10.2")
+    machine = config.get("machine", DEFAULT_MACHINE_TYPE)
 
     disk_size_gb = config.get("disk_size_gb", "")
     disk_pool = config.get("disk_pool", "default")

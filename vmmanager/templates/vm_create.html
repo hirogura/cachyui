@@ -56,7 +56,7 @@
             <label>マシンタイプ</label>
             <select name="machine">
                 {% for m in machine_types %}
-                <option value="{{ m.name }}" {% if loop.first %}selected{% endif %}>{{ m.label }}</option>
+                <option value="{{ m.name }}" {% if m.name == default_machine %}selected{% endif %}>{{ m.label }}</option>
                 {% endfor %}
             </select>
         </div>
