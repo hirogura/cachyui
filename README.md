@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.7.1**
+現在のバージョン: **v.6.7.2**
+
+## v.6.7.2 の主な変更点
+
+- VM Manager を v2.8.1 に上げ、ゲストOSが Debian の場合にSSHターミナルが接続できない問題を修正しました。原因は、DHCPクライアントの切替等で同一MACに対するDHCPリース (client-id の異なるもの) が期限切れ前に2つ残り、実際にゲストが使っているIPでない古いリースのIPをSSH接続先に選んでいたことです (一覧・詳細のIP表示ともずれて見えます)。IP解決を表示・SSH・serv-UI連携で共用する `_vm_interfaces` に統一し、同一MACに複数IPがある場合はゲストエージェント報告・ホストのARP実績・最新リースの順で裏付けが取れるIPだけに絞るようにしました。
 
 ## v.6.7.1 の主な変更点
 

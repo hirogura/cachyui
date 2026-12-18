@@ -3546,6 +3546,164 @@ def api_vm_status(name):
     return jsonify({"active": is_active})
 
 
+def _parse_domifaddr(output):
+    """`virsh domifaddr --full` の出力を [{name, mac, type, ip, prefix?}] に変換する。"""
+    import ipaddress
+
+    interfaces = []
+    for line in (output or "").splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        addr = parts[3]
+        ip, _, prefix = addr.partition("/")
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            continue  # ヘッダー行・区切り行など
+        iface = {
+            "name": parts[0],
+            "mac": parts[1].lower(),
+            "type": parts[2],
+            "ip": ip,
+        }
+        if prefix:
+            iface["prefix"] = prefix
+        interfaces.append(iface)
+    return interfaces
+
+
+def _run_domifaddr(name, source=None):
+    import subprocess
+
+    cmd = ["sudo", "virsh", "-c", LIBVIRT_URI, "domifaddr", name, "--full"]
+    if source:
+        cmd += ["--source", source]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    except Exception:
+        return []
+    if r.returncode != 0:
+        return []
+    return _parse_domifaddr(r.stdout)
+
+
+def _ips_by_mac(interfaces):
+    by_mac = {}
+    for iface in interfaces:
+        mac = (iface.get("mac") or "").lower()
+        if mac and mac != "-" and iface.get("ip"):
+            by_mac.setdefault(mac, set()).add(iface["ip"])
+    return by_mac
+
+
+def _vm_lease_expiries(name):
+    """VM が接続するネットワークの DHCP リース {ip: expirytime} を返す (失敗時は {} )。"""
+    expiries = {}
+    conn = None
+    try:
+        conn = get_conn()
+        dom = conn.lookupByName(name)
+        root = ET.fromstring(dom.XMLDesc(0))
+        networks = {
+            src.get("network")
+            for src in root.findall(".//interface/source")
+            if src.get("network")
+        }
+        for net_name in networks:
+            try:
+                net = conn.networkLookupByName(net_name)
+                leases = net.DHCPLeases()
+            except libvirt.libvirtError:
+                continue
+            for lease in leases or []:
+                ip = lease.get("ipaddr")
+                expiry = lease.get("expirytime")
+                if ip and expiry is not None:
+                    expiries[ip] = max(expiry, expiries.get(ip, expiry))
+    except Exception:
+        pass
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return expiries
+
+
+def _dedupe_vm_interfaces(interfaces, agent_by_mac=None, arp_by_mac=None,
+                          lease_expiries=None):
+    """同一MACに複数のIPがある場合は、実際に使われているIPだけに絞る。
+
+    Debian 等では DHCP クライアントの切替時に同一MAC・異なる client-id の
+    リースが複数残ることがあり (片方は未使用で期限切れ前)、libvirt の
+    lease ソースはその両方を返す。先頭を掴むと届かない古いIPを指して
+    しまうため、ゲストエージェント報告 → ホストARP実績 → 最新リースの
+    順で裏付けの取れるIPを優先する。裏付けが無い場合は従来どおり残す。
+    """
+    agent_by_mac = agent_by_mac or {}
+    arp_by_mac = arp_by_mac or {}
+    lease_expiries = lease_expiries or {}
+
+    rows = []
+    seen = set()
+    for iface in interfaces:
+        key = (iface.get("mac", ""), iface.get("ip", ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(iface)
+
+    groups = {}
+    for idx, iface in enumerate(rows):
+        mac = (iface.get("mac") or "").lower()
+        key = mac if mac not in ("", "-") else f"-{idx}"
+        groups.setdefault(key, []).append(idx)
+
+    keep = set(range(len(rows)))
+    for mac, idxs in groups.items():
+        if len({rows[i].get("ip") for i in idxs}) <= 1:
+            continue
+        resolved = None
+        for confirmed in (agent_by_mac.get(mac), arp_by_mac.get(mac)):
+            if confirmed:
+                hits = [i for i in idxs if rows[i].get("ip") in confirmed]
+                if hits:
+                    resolved = hits
+                    break
+        if resolved is None and lease_expiries:
+            known = [(lease_expiries[rows[i]["ip"]], i) for i in idxs
+                     if rows[i].get("ip") in lease_expiries]
+            if known:
+                best = max(e for e, _i in known)
+                winners = [i for e, i in known if e == best]
+                if len({rows[i].get("ip") for i in winners}) == 1:
+                    resolved = winners
+        if resolved is not None:
+            keep.difference_update(set(idxs) - set(resolved))
+    return [rows[i] for i in sorted(keep)]
+
+
+def _vm_interfaces(name):
+    """ゲストのIP一覧を返す (同一MACの古いDHCPリースは実IPに絞り込む)。"""
+    interfaces = _run_domifaddr(name, "lease")
+    if not interfaces:
+        interfaces = _run_domifaddr(name, "arp") or _run_domifaddr(name)
+    if not interfaces:
+        return []
+    by_mac = _ips_by_mac(interfaces)
+    has_duplicate = any(len(ips) > 1 for ips in by_mac.values())
+    if not has_duplicate:
+        return _dedupe_vm_interfaces(interfaces)
+    return _dedupe_vm_interfaces(
+        interfaces,
+        agent_by_mac=_ips_by_mac(_run_domifaddr(name, "agent")),
+        arp_by_mac=_ips_by_mac(_run_domifaddr(name, "arp")),
+        lease_expiries=_vm_lease_expiries(name),
+    )
+
+
 @app.route("/api/vm/<name>/ip")
 def api_vm_ip(name):
     conn = get_conn()
@@ -3558,39 +3716,12 @@ def api_vm_ip(name):
         conn.close()
         return jsonify({"interfaces": []})
     try:
-        import subprocess
-        r = subprocess.run(
-            ["sudo", "virsh", "domifaddr", name],
-            capture_output=True, text=True, timeout=10
-        )
-        interfaces = []
-        if r.returncode == 0:
-            lines = r.stdout.strip().split("\n")
-            if len(lines) > 1:
-                headers = lines[0].split()
-                for line in lines[1:]:
-                    parts = line.split()
-                    if len(parts) >= 4:
-                        addr = parts[3]
-                        prefix = ""
-                        if "/" in addr:
-                            addr, _, prefix = addr.partition("/")
-                        iface = {
-                            "name": parts[0],
-                            "mac": parts[1],
-                            "type": parts[2],
-                            "ip": addr,
-                        }
-                        if prefix:
-                            iface["prefix"] = prefix
-                        elif len(parts) >= 5:
-                            iface["prefix"] = parts[4]
-                        interfaces.append(iface)
-        conn.close()
-        return jsonify({"interfaces": interfaces})
-    except (subprocess.TimeoutExpired, Exception) as e:
+        interfaces = _vm_interfaces(name)
+    except Exception as e:
         conn.close()
         return jsonify({"interfaces": [], "error": str(e)})
+    conn.close()
+    return jsonify({"interfaces": interfaces})
 
 
 def _pick_tailnet_ip(interfaces):
@@ -3641,21 +3772,8 @@ def api_vm_serv_ui(name):
     if not dom.isActive():
         conn.close()
         return jsonify({"ok": False, "url": None})
-    import subprocess
     try:
-        r = subprocess.run(
-            ["sudo", "virsh", "domifaddr", name],
-            capture_output=True, text=True, timeout=10
-        )
-        interfaces = []
-        if r.returncode == 0:
-            lines = r.stdout.strip().split("\n")
-            if len(lines) > 1:
-                for line in lines[1:]:
-                    parts = line.split()
-                    if len(parts) >= 4:
-                        addr = parts[3].split("/")[0]
-                        interfaces.append({"ip": addr})
+        interfaces = _vm_interfaces(name)
     except Exception:
         interfaces = []
     conn.close()
@@ -3848,21 +3966,12 @@ def _ssh_reader_loop(session):
 
 
 def _vm_ssh_ip(name):
-    import subprocess
-    import re
-    try:
-        r = subprocess.run(
-            ["virsh", "-c", LIBVIRT_URI, "domifaddr", name],
-            capture_output=True, text=True, timeout=10
-        )
-    except Exception:
-        return None
-    if r.returncode != 0:
-        return None
-    for line in r.stdout.splitlines():
-        m = re.search(r"(\d+\.\d+\.\d+\.\d+)(?:/\d+)?\s*$", line)
-        if m:
-            return m.group(1)
+    """SSH 接続先のIPv4を返す。表示用と同じ解決 (古いDHCPリースの除外) を使う。"""
+    for iface in _vm_interfaces(name):
+        ip = iface.get("ip") or ""
+        if ":" in ip or ip.startswith(("127.", "169.254.")):
+            continue
+        return ip or None
     return None
 
 
