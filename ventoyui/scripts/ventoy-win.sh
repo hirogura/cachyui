@@ -101,11 +101,28 @@ write_xml() {
 </RunSynchronousCommand>
 </RunSynchronous>
 </component>
+<!-- specialize段階でインストール先の言語・キーボードをja-JPに確定する (未指定だとOOBEで聞かれる) -->
+<component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<InputLocale>0411:00000411</InputLocale>
+<SystemLocale>ja-JP</SystemLocale>
+<UILanguage>ja-JP</UILanguage>
+<UserLocale>ja-JP</UserLocale>
+</component>
 <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 <ComputerName>*</ComputerName>
+<TimeZone>Tokyo Standard Time</TimeZone>
 </component>
 </settings>
 <settings pass="oobeSystem">
+<!-- OOBEの「国・キーボード・第2キーボードを追加しますか?」画面をスキップするには
+     windowsPEではなくoobeSystem側のInternational-Coreでロケールを指定する必要がある -->
+<component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<InputLocale>0411:00000411</InputLocale>
+<SystemLocale>ja-JP</SystemLocale>
+<UILanguage>ja-JP</UILanguage>
+<UILanguageFallback>ja-JP</UILanguageFallback>
+<UserLocale>ja-JP</UserLocale>
+</component>
 <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 <!-- ローカルアカウント「user」（パスワードなし）を作成 -->
 <UserAccounts>
@@ -136,6 +153,7 @@ write_xml() {
 <OOBE>
 <HideEULAPage>true</HideEULAPage>
 <HideLocalAccountScreen>true</HideLocalAccountScreen>
+<HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
 <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
 <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
 <NetworkLocation>Work</NetworkLocation>

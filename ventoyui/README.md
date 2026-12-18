@@ -1,4 +1,4 @@
-# ventoy-ui v0.5.0
+# ventoy-ui v0.6.0
 
 CachyOS (デスクトップ環境なし) で Webブラウザから Ventoy USB を作成するための Web-UI。
 GUI相当の設定をブラウザから行える。
