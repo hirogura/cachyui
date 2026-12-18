@@ -3,7 +3,12 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.5.5**
+現在のバージョン: **v.6.6.0**
+
+## v.6.6.0 の主な変更点
+
+- Ventoy-UI を v0.6.0 に上げ、同梱スクリプトが生成する Windows 11 用 `autounattend.xml` を修正しました。`specialize` と `oobeSystem` の両方に `Microsoft-Windows-International-Core` (日本語キーボード `0411:00000411`、`ja-JP`) を追加したことで、OOBE の「国・キーボード・第2キーボードを追加しますか?」画面がスキップされるようになり、インストール先を選んだ後はデスクトップまで自動で進みます。あわせてタイムゾーン (Tokyo Standard Time) の明示と `HideOEMRegistrationScreen` の追加も行いました。
+- VM Manager で既存イメージ (Ventoy の qcow2 等) をアタッチして起動すると「Cannot access storage file ... 許可がありません」で失敗する問題を修正しました。既存ファイルのアタッチ時とVM起動時に、書き込み可能なfileディスクの所有権をqemuユーザ用に直すようにし (従来は新規作成・アップロード時のみ実施)、あわせて親ディレクトリに通過権限 (`o+x`) を補うようにしました。これによりホーム配下のイメージでもそのまま起動できます。
 
 ## v.6.5.5 の主な変更点
 

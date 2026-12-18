@@ -650,9 +650,35 @@ def _ensure_sb_nvram(vm_name):
         raise RuntimeError("鍵登録後の検証に失敗しました")
 
 
+def _ensure_qemu_traverse(path):
+    """libvirt-qemu(uid953等)が親ディレクトリを辿れるよう o+x を補う。
+
+    VM_DIR がホーム配下 (/home/user は 0700) の場合、ファイル自体の
+    所有者を直しても qemu ユーザが到達できず起動できない (0700の親が
+    原因の "Cannot access storage file ... 許可がありません")。
+    一覧権限 (o+r) は付けず、既知パスの通過権限だけを足す。"""
+    import stat as _stat
+    try:
+        d = os.path.dirname(os.path.abspath(path))
+    except Exception:
+        return
+    while True:
+        try:
+            st = os.stat(d)
+            if _stat.S_ISDIR(st.st_mode) and not (st.st_mode & _stat.S_IXOTH):
+                os.chmod(d, _stat.S_IMODE(st.st_mode) | _stat.S_IXOTH)
+        except OSError:
+            return
+        parent = os.path.dirname(d)
+        if parent == d:
+            return
+        d = parent
+
+
 def _fix_vol_perms(path):
     """ボリュームのパーミッション修正。Debian/Arch の所有者差異を吸収する。"""
     import subprocess
+    _ensure_qemu_traverse(path)
     for owner in ("libvirt-qemu:kvm", "libvirt-qemu:libvirt", "qemu:kvm", "root:kvm"):
         r = subprocess.run(
             ["chown", owner, path], capture_output=True, timeout=10
@@ -660,6 +686,30 @@ def _fix_vol_perms(path):
         if r.returncode == 0:
             break
     subprocess.run(["chmod", "0644", path], capture_output=True, timeout=10)
+
+
+def _fix_domain_disk_perms(xml_text):
+    """XML中の書き込み可能な file ディスクの所有権を qemu ユーザ用に直す。
+
+    既存イメージ (Ventoy qcow2等) を手動コピー/アタッチした場合は
+    root所有のままになり、起動時のアクセスプローブで弾かれるため、
+    disk_attach 時と VM起動時に呼ぶ。cdrom/readonly/block は触らない。"""
+    try:
+        root = ET.fromstring(xml_text)
+    except Exception:
+        return
+    disks = [root] if root.tag == "disk" else root.findall(".//disk")
+    for disk in disks:
+        if disk.get("type") != "file" or disk.get("device") == "cdrom":
+            continue
+        if disk.find("readonly") is not None:
+            continue
+        src = disk.find("source")
+        if src is None:
+            continue
+        fpath = src.get("file") or ""
+        if fpath and os.path.isfile(fpath):
+            _fix_vol_perms(fpath)
 
 
 NOVNC_CANDIDATES = [
@@ -1566,6 +1616,11 @@ def vm_action(name):
     result = {"success": True}
     try:
         if action == "start":
+            # 手動コピーされた既存イメージ等も起動前に qemu ユーザ用に直す
+            try:
+                _fix_domain_disk_perms(dom.XMLDesc(0))
+            except Exception:
+                pass
             try:
                 dom.create()
             except libvirt.libvirtError as e:
@@ -1807,6 +1862,9 @@ def vm_action(name):
             else:
                 try:
                     import subprocess, tempfile
+                    # 既存ファイルをアタッチする場合は所有者も qemu 用に直す
+                    # (disk_create_and_attach と違い従来は未実施だった)
+                    _fix_domain_disk_perms(disk_xml)
                     if 'bus=\'scsi\'' in disk_xml or "bus=\"scsi\"" in disk_xml:
                         ctrl_xml = "<controller type='scsi' index='0' model='virtio-scsi'/>"
                         with tempfile.NamedTemporaryFile(mode='w', suffix='.xml', delete=False) as f:
