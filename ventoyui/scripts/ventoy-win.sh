@@ -94,6 +94,14 @@ write_xml() {
 </component>
 </settings>
 <settings pass="specialize">
+<!-- 26H2のOOBE「国または地域を選択してください」をスキップするため、specialize段階で
+     デバイスセットアップ地域 (DeviceRegion, GeoID 122=日本) を先に確定させる
+     (Schneegans/DSOptimizer生成器がPE適用時に行う事前設定と等価)。ネットワークなしでも
+     ローカルアカウントで完了できるようBypassNROも設定する (VentoyのBYPASS_NROと二重)。
+     これらのコマンドは失敗してもセットアップが止まらないよう cmd で包んで必ず正常終了させる。
+     RunSynchronous内にはコメントを入れない (新しいセットアップが厳格で、specializeの
+     コマンド失敗や余分なノードで異常終了した事例があるため)。oobe.xml配置用PowerShell命令は
+     コマンドライン中の山括弧が特殊化を失敗させるおそれがあるため使わない -->
 <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 <!-- BitLocker（デバイス暗号化）の自動有効化を禁止 -->
 <RunSynchronous>
@@ -101,25 +109,13 @@ write_xml() {
 <Order>1</Order>
 <Path>reg add HKLM\SYSTEM\CurrentControlSet\Control\BitLocker /v PreventDeviceEncryption /t REG_DWORD /d 1 /f</Path>
 </RunSynchronousCommand>
-<!-- 26H2のOOBE「国または地域を選択してください」をスキップするため、specialize段階で
-     デバイスセットアップ地域 (DeviceRegion, GeoID 122=日本) を先に確定させる。
-     oobeSystemのInternational-Coreだけでは新しいOOBE (CxOOBE) は地域画面をスキップしないため、
-     Schneegans/DSOptimizer生成器がPE適用時に行うDeviceRegion事前設定と等価の処理をここで行う -->
 <RunSynchronousCommand wcm:action="add">
 <Order>2</Order>
-<Path>reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion" /v DeviceRegion /t REG_DWORD /d 122 /f</Path>
+<Path>cmd.exe /c reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion" /v DeviceRegion /t REG_DWORD /d 122 /f || exit 0</Path>
 </RunSynchronousCommand>
-<!-- ネットワークなしでもローカルアカウントでOOBEを完了できるようにする (VentoyのBYPASS_NROと二重で効かせる) -->
 <RunSynchronousCommand wcm:action="add">
 <Order>3</Order>
-<Path>reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v BypassNRO /t REG_DWORD /d 1 /f</Path>
-</RunSynchronousCommand>
-<!-- 26H2のOOBEが参照する oobe.xml の既定値 (言語1041=ja-JP / 地域122=日本 / キーボード0411:00000411) を配置する。
-     これにより「キーボードレイアウトを選択してください」「2つ目のキーボードレイアウトを追加しますか?」も
-     ja-JP前提で確定し、画面自体が出る場合は初期選択が日本語になる -->
-<RunSynchronousCommand wcm:action="add">
-<Order>4</Order>
-<Path>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[IO.Directory]::CreateDirectory('C:\Windows\System32\oobe\info'); [IO.File]::WriteAllText('C:\Windows\System32\oobe\info\oobe.xml', '&lt;FirstExperience&gt;&lt;oobe&gt;&lt;defaults&gt;&lt;language&gt;1041&lt;/language&gt;&lt;location&gt;122&lt;/location&gt;&lt;keyboard&gt;0411:00000411&lt;/keyboard&gt;&lt;/defaults&gt;&lt;/oobe&gt;&lt;/FirstExperience&gt;')"</Path>
+<Path>cmd.exe /c reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE" /v BypassNRO /t REG_DWORD /d 1 /f || exit 0</Path>
 </RunSynchronousCommand>
 </RunSynchronous>
 </component>
@@ -276,7 +272,7 @@ main() {
     echo ""
     echo "※ ventoy.json の image は「/$ISO_NAME」に設定しました。"
     echo "※ 起動時にこのドライブを選択すると Windows 11 が自動インストールされます。"
-    echo "※ 26H2ではOOBEの国・キーボード選択をスキップするため、specializeでDeviceRegion (日本=122) と oobe.xml 既定値を先行設定し、ロケール4項目はoobeSystemでのみ指定します。"
+    echo "※ 26H2ではOOBEの国・キーボード選択をスキップするため、specializeでDeviceRegion (日本=122) を先行設定し、ロケール4項目はoobeSystemでのみ指定します (specializeコマンドは失敗してもインストールが止まらない形にしています)。"
 }
 
 main "$@"

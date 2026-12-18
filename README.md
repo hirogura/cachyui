@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.7.0**
+現在のバージョン: **v.6.7.1**
+
+## v.6.7.1 の主な変更点
+
+- Ventoy-UI を v0.7.1 に上げ、再起動後の特殊化段階で「コンピューターが予期せず再起動されたか、予期しないエラーが発生しました」と表示されてインストールが続行できなくなる問題を修正しました。原因は v0.7.0 で追加した specialize の `oobe.xml` 配置用PowerShell命令 (コマンドライン中の山括弧を含む) や `RunSynchronous` 内のコメントで、26H2の新しいセットアップが特殊化コマンドの失敗・余分なノードを許容せず異常終了していました。これらを撤去し、`DeviceRegion=122` (日本)・`BypassNRO=1` の設定コマンドは `cmd.exe /c ... || exit 0` で包んで失敗してもインストールが止まらない形にしました。
 
 ## v.6.7.0 の主な変更点
 
