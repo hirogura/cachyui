@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.7.2**
+現在のバージョン: **v.6.7.3**
+
+## v.6.7.3 の主な変更点
+
+- 分割ウィンドウ (`static/novnc-screen.html` / `static/selfrdp-screen.html`) の中央の区切り線がスムーズに動かせない問題を修正しました。ドラッグ中に左右の iframe がマウスイベントを奪って `mousemove` が途切れていたため、pointer capture で区切り線にイベントを固定し、ドラッグ中は iframe の `pointer-events` を止めるようにしました。あわせて区切り線に `touch-action:none` を付け、タッチでもドラッグできるようにしました。また「両方再読み込み」ボタンの左に「切断」ボタンを追加し、右ペインだけ切断/再接続できるようにしました (noVNC 側は切断中の自動再接続も止めます)。
 
 ## v.6.7.2 の主な変更点
 
