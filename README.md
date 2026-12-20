@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.7.3**
+現在のバージョン: **v.6.7.4**
+
+## v.6.7.4 の主な変更点
+
+- VM Manager の VNC コンソールでクリップボードのコピペが効かない問題に対応しました。VNC のみの VM では SPICE Agent チャンネルを `spicevmc` ではなく QEMU 自身が vdagent プロトコルを処理する `qemu-vdagent` チャネル (clipboard 有効) で生成するようにし、コンソール画面ではゲストでコピーしたテキストをホストのクリップボードへ入れ、「クリップボード」ボタンでホストのクリップボードをゲストへ送れるようにしました (読めない環境では従来の手入力に落とします)。ゲスト側で `spice-vdagent` が動いていることと、VM 設定で SPICE Agent チャンネルが有効なことが前提です。既存 VM は設定を保存し直して再起動すると反映されます。
 
 ## v.6.7.3 の主な変更点
 
