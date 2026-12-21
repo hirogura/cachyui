@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.7.4")
+app = FastAPI(title="cachy-UI", version="v.6.7.5")
 
 
 @app.middleware("http")
@@ -8754,7 +8754,7 @@ async def _snapper_assistant_restore(cfg: str, number: int) -> dict | None:
 # 日本語入力セットアップスクリプトはリポジトリ内に同梱 (外部取得なし)
 MOZC_SETUP_SCRIPT = Path(__file__).parent / "scripts" / "cachyos-mozcjp.sh"
 
-APP_INSTALL_KEYS = ("japanese", "chrome", "edge", "thunderbird", "libreoffice", "vlc", "ssh", "rdp")
+APP_INSTALL_KEYS = ("japanese", "chrome", "edge", "thunderbird", "libreoffice", "vlc", "ssh", "spice_vdagent", "rdp")
 
 APP_LABELS = {
     "japanese": "日本語入力",
@@ -8764,6 +8764,7 @@ APP_LABELS = {
     "libreoffice": "LibreOffice",
     "vlc": "VLC",
     "ssh": "SSH",
+    "spice_vdagent": "spice-vdagent",
     "rdp": "リモートデスクトップ",
 }
 
@@ -8811,6 +8812,10 @@ async def _check_app_status() -> dict:
     ssh_on = en_ssh["stdout"].strip() == "enabled" or ac_ssh["stdout"].strip() == "active"
     status["ssh"] = {"installed": ssh_on,
                      "detail": f"{en_ssh['stdout'].strip()}/{ac_ssh['stdout'].strip()}" if (en_ssh["stdout"] or ac_ssh["stdout"]) else ""}
+
+    q_vdagent = await run_cmd("pacman -Q spice-vdagent 2>/dev/null", timeout=10)
+    status["spice_vdagent"] = {"installed": q_vdagent["returncode"] == 0,
+                     "detail": q_vdagent["stdout"].strip().splitlines()[0] if q_vdagent["returncode"] == 0 and q_vdagent["stdout"].strip() else ""}
 
     q_krdp = await run_cmd("pacman -Q krdp 2>/dev/null", timeout=10)
     status["rdp"] = {"installed": q_krdp["returncode"] == 0,
@@ -8882,6 +8887,13 @@ async def _install_single_app(key: str) -> dict:
             return {"success": True, "output": "\n".join(logs)[-3000:]}
         ok = await _step(_sudo("ufw allow ssh"), timeout=60)
         return {"success": ok, "output": "\n".join(logs)[-3000:]}
+    elif key == "spice_vdagent":
+        if not await _step(_sudo("pacman -S --noconfirm --needed spice-vdagent"), timeout=900):
+            return {"success": False, "output": "\n".join(logs)[-3000:]}
+        # デーモン有効化はベストエフォート (ユーザーセッション側エージェントは
+        # /etc/xdg/autostart 経由でデスクトップログイン時に自動起動する)
+        await _step(_sudo("systemctl enable --now spice-vdagentd"), timeout=60)
+        return {"success": True, "output": "\n".join(logs)[-3000:]}
     elif key == "rdp":
         ok = await _step(_sudo("pacman -S --noconfirm --needed krdp"), timeout=900)
         return {"success": ok, "output": "\n".join(logs)[-3000:]}

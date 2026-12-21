@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.7.4**
+現在のバージョン: **v.6.7.5**
+
+## v.6.7.5 の主な変更点
+
+- 「アプリ/設定」の「アプリのインストール」に spice-vdagent 項目を追加しました。VMゲストとして動かす場合に、ホスト側 VMManager の VNC/SPICE コンソールとのクリップボード同期・解像度追従が有効になります。
 
 ## v.6.7.4 の主な変更点
 

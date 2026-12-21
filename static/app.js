@@ -3735,6 +3735,7 @@ const APPS_INSTALL_DEFS = [
   { key: 'libreoffice', label: 'LibreOffice', desc: 'libreoffice-fresh-ja (日本語版)' },
   { key: 'vlc', label: 'VLC', desc: 'vlc メディアプレイヤー' },
   { key: 'ssh', label: 'SSH', desc: 'sshd を有効化・起動し ufw で ssh を許可' },
+  { key: 'spice_vdagent', label: 'spice-vdagent', desc: 'VMゲスト用エージェント (VNC/SPICEのクリップボード同期・解像度追従)' },
   { key: 'rdp', label: 'リモートデスクトップ', desc: 'krdp (KDE リモートデスクトップ)' },
 ];
 
@@ -5076,6 +5077,10 @@ function buildAppInstallScript(keys) {
       "echo '==> SSH を設定します'",
       "sudo systemctl enable --now sshd",
       "if command -v ufw >/dev/null 2>&1; then sudo ufw allow ssh; else echo 'ufw がインストールされていないためファイアウォール設定をスキップしました (sshd 自体は有効化済み)'; fi"
+    ],
+    spice_vdagent: [
+      "echo '==> spice-vdagent をインストールします'",
+      "sudo pacman -S --noconfirm --needed spice-vdagent && (sudo systemctl enable --now spice-vdagentd || true)"
     ],
     rdp: [
       "echo '==> リモートデスクトップ (krdp) をインストールします'",
