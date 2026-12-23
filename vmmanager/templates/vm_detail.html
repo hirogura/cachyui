@@ -21,9 +21,9 @@
             <button class="btn btn-danger btn-sm" onclick="vmAction('destroy')"><i class="fas fa-power-off"></i> 強制停止</button>
             <button class="btn btn-info btn-sm" onclick="vmAction('reboot')"><i class="fas fa-redo"></i> 再起動</button>
             <button class="btn btn-secondary btn-sm" onclick="vmAction('suspend')"><i class="fas fa-pause"></i> 一時停止</button>
-            <button class="btn btn-secondary btn-sm" onclick="vmAction('pm_suspend')" title="ゲストOSをスタンバイ (ACPI S3) に入れます"><i class="fas fa-moon"></i> スタンバイ</button>
         {% endif %}
         <button class="btn btn-secondary btn-sm" onclick="vmAction('resume')"><i class="fas fa-play-circle"></i> 再開</button>
+        <button class="btn btn-secondary btn-sm" onclick="vmAction('pm_suspend')" title="ゲストOSをスタンバイ (ACPI S3) に入れます"><i class="fas fa-moon"></i> スタンバイ</button>
         <button class="btn btn-secondary btn-sm" onclick="vmAction('pm_wakeup')" title="スタンバイ中のゲストOSを復帰させます"><i class="fas fa-sun"></i> スタンバイ復帰</button>
         <button class="btn btn-danger btn-sm" onclick="vmAction('undefine')"><i class="fas fa-trash"></i> 削除</button>
     </div>

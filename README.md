@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.8.3**
+現在のバージョン: **v.6.8.4**
+
+## v.6.8.4 の主な変更点
+
+- VM Manager 詳細画面のボタン配置を変更し、「スタンバイ」を「再開」の右隣へ移動しました (再開 / スタンバイ / スタンバイ復帰 の並び)。
 
 ## v.6.8.3 の主な変更点
 
