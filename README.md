@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.8.10**
+現在のバージョン: **v.6.8.11**
+
+## v.6.8.11 の主な変更点
+
+- EasyLXD (v3.1.1): 外部サイトからの操作（CSRF）を防ぐため、POST等の変更系リクエストとターミナルのWebSocket接続でOrigin／Sec-Fetch-Siteを確認し、クロスサイト接続を拒否するようにしました。
 
 ## v.6.8.10 の主な変更点
 
