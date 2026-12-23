@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.8.2**
+現在のバージョン: **v.6.8.3**
+
+## v.6.8.3 の主な変更点
+
+- VM Manager の定義XML生成 (新規作成・編集) に QEMU ゲストエージェント用チャネル (`org.qemu.guest_agent.0`) を常に追加するようにしました。ゲストに qemu-guest-agent が入っていれば「スタンバイ」ボタン (dompmsuspend) などのゲスト連携が使えます。既存VMは設定を保存し直すと反映されます (次回起動から有効)。
 
 ## v.6.8.2 の主な変更点
 

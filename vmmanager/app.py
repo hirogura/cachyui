@@ -1243,6 +1243,19 @@ def _pm_lines():
     ]
 
 
+def _guest_agent_channel_lines():
+    """QEMU ゲストエージェント用チャネルの XML 行。
+
+    ゲスト側に qemu-guest-agent が入っていれば、スタンバイ (dompmsuspend)
+    などのゲスト連携が使えるようになる。入っていなくても害はない。
+    """
+    return [
+        "    <channel type='unix'>",
+        "      <target type='virtio' name='org.qemu.guest_agent.0'/>",
+        "    </channel>",
+    ]
+
+
 def _vdagent_channel_lines(spice_enabled):
     """vdagent チャネルの XML 行を返す。
 
@@ -1598,6 +1611,8 @@ def _build_edit_xml(config):
 
     if channel_spice:
         lines.extend(_vdagent_channel_lines(spice_enabled))
+
+    lines.extend(_guest_agent_channel_lines())
 
     usb_tablet = config.get("usb_tablet", False)
     if usb_tablet:
@@ -2765,6 +2780,8 @@ def _build_vm_xml(config):
 
     if channel_spice:
         lines.extend(_vdagent_channel_lines(spice_enabled))
+
+    lines.extend(_guest_agent_channel_lines())
 
     usb_tablet = config.get("usb_tablet", False)
     if usb_tablet:
