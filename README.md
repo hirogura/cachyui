@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.8.9**
+現在のバージョン: **v.6.8.10**
+
+## v.6.8.10 の主な変更点
+
+- Disk Manager (v.1.0.1): 外部サイトからの操作（CSRF）を防ぐため、CORS全許可ヘッダを削除し、POST時にOrigin／Sec-Fetch-Siteを確認してクロスサイトPOSTを拒否するようにしました。
 
 ## v.6.8.9 の主な変更点
 
