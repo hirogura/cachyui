@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.8.4")
+app = FastAPI(title="cachy-UI", version="v.6.8.5")
 
 
 @app.middleware("http")

@@ -758,8 +758,19 @@ def handle_too_large(e):
     return jsonify({"error": "ファイルが大きすぎます（200GB制限）"}), 413
 
 
+_sidebar_cache = {"at": 0.0, "vms": []}
+_sidebar_cache_lock = threading.Lock()
+_SIDEBAR_CACHE_TTL = 2.0
+
+
 @app.context_processor
 def inject_vms():
+    # サイドバー用VM一覧は描画のたびに libvirt 接続＋全VMのXMLパースが
+    # 走るため、短時間キャッシュして使い回す。
+    now = time.monotonic()
+    with _sidebar_cache_lock:
+        if now - _sidebar_cache["at"] < _SIDEBAR_CACHE_TTL:
+            return {"sidebar_vms": _sidebar_cache["vms"]}
     try:
         conn = get_conn()
         vms = []
@@ -771,9 +782,12 @@ def inject_vms():
             vms.append(_vm_info(dom))
         conn.close()
         vms.sort(key=lambda v: v["name"].lower())
-        return {"sidebar_vms": vms}
     except Exception:
-        return {"sidebar_vms": []}
+        vms = []
+    with _sidebar_cache_lock:
+        _sidebar_cache["at"] = time.monotonic()
+        _sidebar_cache["vms"] = vms
+    return {"sidebar_vms": vms}
 
 
 def get_conn():
@@ -884,11 +898,11 @@ def vm_detail(name):
         "monitor_resolution": f"{monitor_res[0]}x{monitor_res[1]}" if monitor_res else "",
         "vnc_enabled": False,
         "vnc_port": "-1",
-        "vnc_listen": "0.0.0.0",
+        "vnc_listen": "127.0.0.1",
         "vnc_keymap": "en-us",
         "spice_enabled": False,
         "spice_port": "-1",
-        "spice_listen": "0.0.0.0",
+        "spice_listen": "127.0.0.1",
         "sound_enabled": root.find(".//sound") is not None,
         "channel_spice": root.find(".//channel[@type='spicevmc']") is not None
         or root.find(".//channel[@type='qemu-vdagent']") is not None,
@@ -939,12 +953,12 @@ def vm_detail(name):
         if g["type"] == "vnc":
             vm_config["vnc_enabled"] = True
             vm_config["vnc_port"] = g.get("port", "-1")
-            vm_config["vnc_listen"] = g.get("listen_address", g.get("listen", "0.0.0.0"))
+            vm_config["vnc_listen"] = g.get("listen_address", g.get("listen", "127.0.0.1"))
             vm_config["vnc_keymap"] = g.get("keymap") or "en-us"
         elif g["type"] == "spice":
             vm_config["spice_enabled"] = True
             vm_config["spice_port"] = g.get("port", "-1")
-            vm_config["spice_listen"] = g.get("listen_address", g.get("listen", "0.0.0.0"))
+            vm_config["spice_listen"] = g.get("listen_address", g.get("listen", "127.0.0.1"))
 
     vfio_hostdevs = []
     try:
@@ -1321,7 +1335,7 @@ def _build_edit_xml(config):
         int(vnc_port)
     except (ValueError, TypeError):
         vnc_port = "-1"
-    vnc_listen = config.get("vnc_listen", "") or "0.0.0.0"
+    vnc_listen = config.get("vnc_listen", "") or "127.0.0.1"
     vnc_keymap = _normalize_vnc_keymap(config.get("vnc_keymap"))
     spice_enabled = config.get("spice_enabled", False)
     spice_port = config.get("spice_port", "") or "-1"
@@ -1330,7 +1344,7 @@ def _build_edit_xml(config):
     except (ValueError, TypeError):
         spice_port = "-1"
     spice_tls_port = config.get("spice_tls_port", "") or ""
-    spice_listen = config.get("spice_listen", "") or "0.0.0.0"
+    spice_listen = config.get("spice_listen", "") or "127.0.0.1"
 
     video_model = config.get("video_model", "")
     if not video_model:
@@ -2483,7 +2497,7 @@ def _build_vm_xml(config):
         int(vnc_port)
     except (ValueError, TypeError):
         vnc_port = "-1"
-    vnc_listen = config.get("vnc_listen", "") or "0.0.0.0"
+    vnc_listen = config.get("vnc_listen", "") or "127.0.0.1"
     vnc_keymap = _normalize_vnc_keymap(config.get("vnc_keymap"))
     vnc_passwd = config.get("vnc_passwd", "")
 
@@ -2494,7 +2508,7 @@ def _build_vm_xml(config):
     except (ValueError, TypeError):
         spice_port = "-1"
     spice_tls_port = config.get("spice_tls_port", "") or ""
-    spice_listen = config.get("spice_listen", "") or "0.0.0.0"
+    spice_listen = config.get("spice_listen", "") or "127.0.0.1"
 
     video_model = config.get("video_model", "")
     if not video_model:
