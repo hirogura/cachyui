@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.8.5**
+現在のバージョン: **v.6.8.6**
+
+## v.6.8.6 の主な変更点
+
+- selfcode (v.4.7.1): GitHub トークンの保存ファイル (`selfcode-github.json`) を所有者のみ読み書き可能な権限 (0600) で保存するようにしました。
 
 ## v.6.8.5 の主な変更点
 
