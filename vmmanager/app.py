@@ -1780,6 +1780,12 @@ def vm_action(name):
             dom.suspend()
         elif action == "resume":
             dom.resume()
+        elif action == "pm_suspend":
+            # ゲストOSをスタンバイ (ACPI S3) に入れる
+            dom.pMSuspendForDuration(libvirt.VIR_NODE_SUSPEND_TARGET_MEM, 0, 0)
+        elif action == "pm_wakeup":
+            # スタンバイ中のゲストOSへウェイクアップイベントを送る
+            dom.pMWakeup(0)
         elif action == "reboot":
             dom.reboot()
         elif action == "autostart_on":

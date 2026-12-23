@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.8.0**
+現在のバージョン: **v.6.8.1**
+
+## v.6.8.1 の主な変更点
+
+- VM Manager の詳細画面に「スタンバイ」と「スタンバイ復帰」ボタンを追加しました。ゲストOSを ACPI S3 スタンバイに入れる (libvirt `dompmsuspend`) と、スタンバイ中のゲストへウェイクアップイベントを送って復帰させる (libvirt `dompmwakeup`) ことができます。従来の「一時停止／再開」はホスト側の pause で、ゲストが自分でスタンバイに入った場合の復帰には使えませんでした。
 
 ## v.6.8.0 の主な変更点
 
