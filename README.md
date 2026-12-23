@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.7.5**
+現在のバージョン: **v.6.8.0**
+
+## v.6.8.0 の主な変更点
+
+- VM Manager の新規作成画面で、「USBタブレット」の次に「SPICE Agent (VNCクリップボード含む)」のチェックボックス (デフォルトOn) と「キーマップ」のプルダウン (デフォルトは日本語 ja、英語 en-us も選択可) を追加しました。作成時に SPICE Agent チャンネルと VNC キーマップがそのまま VM 定義へ反映されます。
 
 ## v.6.7.5 の主な変更点
 
