@@ -82,6 +82,7 @@ if [[ -f "/etc/pacman.d/hooks/99-cachyui-simdjson-guard.hook" || -f "/usr/local/
   rm -f /etc/pacman.d/hooks/99-cachyui-lxd-guard.hook
   rm -f /etc/systemd/system/cachyui-guard-lxd.service
   rm -f /usr/local/lib/cachyui/simdjson-node-guard.sh
+  rm -f /var/lib/cachyui/lxd-sqlite-guard.state
   systemctl daemon-reload 2>/dev/null || true
 fi
 

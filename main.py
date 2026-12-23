@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.6.9.0")
+app = FastAPI(title="cachy-UI", version="v.6.9.1")
 
 
 class CrossSiteGuardMiddleware:
@@ -937,6 +937,67 @@ async def service_disable(service_name: str):
 # ============================================================
 # 3. Package Management
 # ============================================================
+GUARD_SCRIPT = "/usr/local/lib/cachyui/simdjson-node-guard.sh"
+
+
+async def _lxd_sqlite_ignore_args() -> tuple[str, str]:
+    """LXD が壊れる既知の dqlite/sqlite の組み合わせなら除外引数を返す。
+
+    判定は互換ガード (scripts/simdjson-node-guard.sh --ignore-args) に任せる。
+    恒常的な IgnorePkg ではなく、その回の更新だけ sqlite を除外することで
+    「上げる -> LXD クラッシュ -> 旧版へ戻す」の繰り返しを止める。
+    dqlite か sqlite の版が変わればガード側の条件から外れて再試行され、
+    結果が記録される。旧版ガード (--ignore-args 未対応) を誤って通常実行
+    しないよう、対応を確認してから呼ぶ。
+    """
+    try:
+        with open(GUARD_SCRIPT, encoding="utf-8", errors="replace") as f:
+            if "--ignore-args" not in f.read():
+                return "", ""
+    except OSError:
+        return "", ""
+    r = await run_cmd(f"{GUARD_SCRIPT} --ignore-args", timeout=30)
+    args = (r["stdout"] or "").strip()
+    if args not in ("", "--ignore sqlite"):
+        return "", ""
+    return args, (r["stderr"] or "").strip()
+
+
+async def _pacman_sysupgrade(timeout: int = 900) -> dict:
+    """システム全体更新。同期後に除外判定をしてから更新する。
+
+    pacman -Syu の一括実行では、同期で初めて見える sqlite 更新を
+    除外判定に使えないため、-Sy (同期) -> 判定 -> -Su (更新) に分ける。
+    同期に失敗した場合は部分更新を避けるため更新へ進まない。
+    """
+    sync = await run_cmd(_sudo("pacman -Sy --noconfirm"), timeout=300)
+    if sync["returncode"] != 0:
+        return {**sync, "ignore_args": "", "ignore_message": ""}
+    ignore_args, ignore_message = await _lxd_sqlite_ignore_args()
+    cmd = _sudo(f"pacman -Su --noconfirm {ignore_args}".strip())
+    up = await run_cmd(cmd, timeout=timeout)
+    stdout = "\n".join(
+        part for part in [
+            (sync["stdout"] or "").strip(),
+            ignore_message,
+            (up["stdout"] or "").strip(),
+        ] if part
+    )
+    stderr = "\n".join(
+        part for part in [
+            (sync["stderr"] or "").strip(),
+            (up["stderr"] or "").strip(),
+        ] if part
+    )
+    return {
+        "stdout": stdout,
+        "stderr": stderr,
+        "returncode": up["returncode"],
+        "ignore_args": ignore_args,
+        "ignore_message": ignore_message,
+    }
+
+
 @app.get("/api/packages/updates")
 async def check_updates():
     """Check for available package updates (CachyOS / pacman)."""
@@ -959,18 +1020,27 @@ async def check_updates():
 
 @app.post("/api/packages/upgrade")
 async def upgrade_packages():
-    """Upgrade all packages via pacman -Syu."""
-    result = await run_cmd(_sudo("pacman -Syu --noconfirm"), timeout=900)
+    """Upgrade all packages via pacman (LXD が壊れる sqlite はその回だけ除外)."""
+    result = await _pacman_sysupgrade(timeout=900)
     # simdjson の SONAME 変更で nodejs が壊れていれば自動で合わせ直す (7.8参照)
     node_guard = ""
     output = result["stdout"] or ""
-    if result["returncode"] == 0:
+    success = result["returncode"] == 0
+    if success:
         rep = await _repair_node_simdjson_if_broken()
         node_guard = rep["message"]
         if node_guard:
             output = (output + "\n[nodejs互換ガード] " + node_guard).strip()
+        # LXD/sqlite 互換ガード (再試行で壊れた場合の復旧と結果記録まで行う)
+        if os.path.exists(GUARD_SCRIPT):
+            rg = await run_cmd(_sudo(f"{GUARD_SCRIPT} --lxd-check"), timeout=900)
+            gout = (rg["stdout"] or "").strip()
+            if gout:
+                output = (output + "\n[LXD互換ガード] " + gout[-2000:]).strip()
+            if rg["returncode"] != 0:
+                success = False
     return {
-        "success": result["returncode"] == 0,
+        "success": success,
         "output": output,
         "errors": result["stderr"],
         "node_guard": node_guard,
@@ -982,16 +1052,36 @@ async def upgrade_single_package(package_name: str):
     """Upgrade (or install) a single package via pacman."""
     if not all(c.isalnum() or c in "-_+." for c in package_name):
         raise HTTPException(status_code=400, detail="Invalid package name")
+    # sqlite 単体更新でも、LXD が壊れる既知の組み合わせなら止める
+    # (一覧から繰り返し押してクラッシュと切り戻しを繰り返さないため)。
+    if package_name == "sqlite":
+        ignore_args, ignore_message = await _lxd_sqlite_ignore_args()
+        if ignore_args:
+            return {
+                "success": False,
+                "output": ignore_message,
+                "errors": ignore_message,
+                "node_guard": "",
+            }
     result = await run_cmd(_sudo(f"pacman -S --noconfirm --needed {package_name}"), timeout=600)
     node_guard = ""
     output = result["stdout"] or ""
-    if result["returncode"] == 0 and package_name in ("simdjson", "nodejs"):
+    success = result["returncode"] == 0
+    if success and package_name in ("simdjson", "nodejs"):
         rep = await _repair_node_simdjson_if_broken()
         node_guard = rep["message"]
         if node_guard:
             output = (output + "\n[nodejs互換ガード] " + node_guard).strip()
+    if success and package_name in ("sqlite", "dqlite", "lxd") \
+            and os.path.exists(GUARD_SCRIPT):
+        rg = await run_cmd(_sudo(f"{GUARD_SCRIPT} --lxd-check"), timeout=900)
+        gout = (rg["stdout"] or "").strip()
+        if gout:
+            output = (output + "\n[LXD互換ガード] " + gout[-2000:]).strip()
+        if rg["returncode"] != 0:
+            success = False
     return {
-        "success": result["returncode"] == 0,
+        "success": success,
         "output": output,
         "errors": result["stderr"],
         "node_guard": node_guard,
@@ -1233,7 +1323,7 @@ async def cachy_update_upgrade():
     errors: list[str] = []
     overall = True
 
-    r1 = await run_cmd(_sudo("pacman -Syu --noconfirm"), timeout=900)
+    r1 = await _pacman_sysupgrade(timeout=900)
     logs.append("[公式リポジトリ]\n" + (r1["stdout"] or "").strip())
     if r1["returncode"] != 0:
         overall = False
@@ -1250,8 +1340,11 @@ async def cachy_update_upgrade():
 
     aur_helper = await _detect_aur_helper()
     if aur_helper:
-        r2 = await run_cmd(_as_user_cmd(username, f"{aur_helper} -Syu --noconfirm"),
-                           timeout=1800, extra_env={"HOME": home})
+        # AURヘルパーの -Syu でも公式側で除外した sqlite を上げ直さない
+        aur_ignore = r1.get("ignore_args", "")
+        r2 = await run_cmd(
+            _as_user_cmd(username, f"{aur_helper} -Syu --noconfirm {aur_ignore}".strip()),
+            timeout=1800, extra_env={"HOME": home})
         logs.append("[AUR]\n" + (r2["stdout"] or "").strip())
         if r2["returncode"] != 0:
             overall = False
@@ -8995,9 +9088,12 @@ SHORTCUT_APPDIRS = [
 ]
 
 PACMAN_UPDATE_SCRIPT = """#!/bin/bash
-# システム全体を更新する (sudo pacman -Syu --noconfirm)
+# システム全体を更新する (LXD が壊れる既知の sqlite はその回だけ除外)
 echo "システム更新を開始します..."
-sudo pacman -Syu --noconfirm
+sudo pacman -Sy --noconfirm && I=$(if [ -x /usr/local/lib/cachyui/simdjson-node-guard.sh ] && grep -q -e --ignore-args /usr/local/lib/cachyui/simdjson-node-guard.sh; then /usr/local/lib/cachyui/simdjson-node-guard.sh --ignore-args; fi || true) && sudo pacman -Su --noconfirm $I
+if [ -x /usr/local/lib/cachyui/simdjson-node-guard.sh ]; then
+  sudo /usr/local/lib/cachyui/simdjson-node-guard.sh --lxd-check
+fi
 echo ""
 read -r -p "更新が完了しました。Enter キーで閉じます..."
 """

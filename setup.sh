@@ -209,7 +209,20 @@ if [[ $SKIP_SYSUPDATE -eq 1 ]]; then
 else
   log "Installing system dependencies..."
   remove_stale_pacman_lock
-  pacman -Syu --needed --noconfirm python python-pip python-virtualenv git \
+  # 同期後に互換ガードで判定し、LXD が壊れる既知の sqlite だけその回は除外する
+  # (恒常的な IgnorePkg ではない)。判定スクリプトは導入済みガード、無ければ
+  # この setup.sh と同梱の scripts/ 版を使う。旧版ガードは誤実行を避けて使わない。
+  pacman -Sy --noconfirm
+  IGNORE_ARGS=""
+  for guard_cand in /usr/local/lib/cachyui/simdjson-node-guard.sh \
+                    "$(dirname "$0")/scripts/simdjson-node-guard.sh"; do
+    if [[ -x "$guard_cand" ]] && grep -q -e '--ignore-args' "$guard_cand"; then
+      IGNORE_ARGS=$("$guard_cand" --ignore-args || true)
+      break
+    fi
+  done
+  # shellcheck disable=SC2086
+  pacman -Su --needed --noconfirm $IGNORE_ARGS python python-pip python-virtualenv git \
     networkmanager iw wpa_supplicant wget efibootmgr tailscale \
     pacman-contrib parted dosfstools e2fsprogs
 fi

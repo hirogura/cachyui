@@ -693,7 +693,9 @@ async function upgradeCachyAll() {
 // 確認・Y・レビューは --noconfirm/-y でスキップする。
 function cachyUpdateTerminal() {
   if (!confirm('Cachy-Updateをターミナルで実行しますか？\n\nターミナル画面に移動し、公式 → AUR → Flatpak → 孤立PKG除去 → キャッシュ削除の順に更新します。\n確認・レビューは --noconfirm/-y でスキップされます。')) return;
-  const cmd = "bash -c 'sudo pacman -Syu --noconfirm; H=$(command -v paru || command -v yay || command -v pikaur); if [ -n \"$H\" ]; then $H -Syu --noconfirm; fi; if command -v flatpak >/dev/null 2>&1; then sudo flatpak update -y; fi; O=$(pacman -Qdtq 2>/dev/null); if [ -n \"$O\" ]; then sudo pacman -Rns --noconfirm $(pacman -Qdtq); fi; if command -v paccache >/dev/null 2>&1; then sudo paccache -rk3 && sudo paccache -ruk0; fi; if [ -x /usr/local/lib/cachyui/simdjson-node-guard.sh ]; then sudo /usr/local/lib/cachyui/simdjson-node-guard.sh --lxd-check; fi'";
+  // 同期後に互換ガードで判定し、LXD が壊れる既知の sqlite だけその回は除外する
+  // (恒常的な IgnorePkg ではない。AURヘルパー側でも上げ直さないよう同じ引数を渡す)。
+  const cmd = "bash -c 'sudo pacman -Sy --noconfirm && I=$(if [ -x /usr/local/lib/cachyui/simdjson-node-guard.sh ] && grep -q -e --ignore-args /usr/local/lib/cachyui/simdjson-node-guard.sh; then /usr/local/lib/cachyui/simdjson-node-guard.sh --ignore-args; fi || true) && sudo pacman -Su --noconfirm $I; H=$(command -v paru || command -v yay || command -v pikaur); if [ -n \"$H\" ]; then $H -Syu --noconfirm $I; fi; if command -v flatpak >/dev/null 2>&1; then sudo flatpak update -y; fi; O=$(pacman -Qdtq 2>/dev/null); if [ -n \"$O\" ]; then sudo pacman -Rns --noconfirm $(pacman -Qdtq); fi; if command -v paccache >/dev/null 2>&1; then sudo paccache -rk3 && sudo paccache -ruk0; fi; if [ -x /usr/local/lib/cachyui/simdjson-node-guard.sh ]; then sudo /usr/local/lib/cachyui/simdjson-node-guard.sh --lxd-check; fi'";
   sendToTerminal(cmd, 'Cachy-Updateをターミナルで実行します');
 }
 
@@ -4053,7 +4055,7 @@ async function installOpenCodeDesktop() {
   // 1行で送る。複数行にすると fish では実行中コマンドが端末入力を読み込み、後続行が
   // シェルに届かず未設定になる (実機で再現)。
   const installCmd = [
-    'sudo pacman -Syu --noconfirm',
+    "bash -c 'sudo pacman -Sy --noconfirm && I=$(if [ -x /usr/local/lib/cachyui/simdjson-node-guard.sh ] && grep -q -e --ignore-args /usr/local/lib/cachyui/simdjson-node-guard.sh; then /usr/local/lib/cachyui/simdjson-node-guard.sh --ignore-args; fi || true) && sudo pacman -Su --noconfirm $I'",
     'sudo pacman -S --noconfirm --needed opencode opencode-desktop',
     'mkdir -p "$HOME/.config/autostart"',
     autostartCmd,

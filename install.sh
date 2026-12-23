@@ -32,7 +32,16 @@ wait_tailscaled() {
 }
 
 sudo timedatectl set-timezone Asia/Tokyo
-sudo pacman -Syu --needed --noconfirm curl git
+# 同期後に互換ガードで判定し、LXD が壊れる既知の sqlite だけその回は除外する
+# (恒常的な IgnorePkg ではない。再インストール時に導入済みガードがあれば使う)
+sudo pacman -Sy --noconfirm
+IGNORE_ARGS=""
+if [ -x /usr/local/lib/cachyui/simdjson-node-guard.sh ] \
+   && grep -q -e '--ignore-args' /usr/local/lib/cachyui/simdjson-node-guard.sh; then
+  IGNORE_ARGS=$(/usr/local/lib/cachyui/simdjson-node-guard.sh --ignore-args || true)
+fi
+# shellcheck disable=SC2086
+sudo pacman -Su --needed --noconfirm $IGNORE_ARGS curl git
 
 # --- Tailscale インストール ---
 curl -fsSL https://tailscale.com/install.sh | sudo sh

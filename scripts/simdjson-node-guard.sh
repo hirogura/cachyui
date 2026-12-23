@@ -19,6 +19,12 @@
 #      LXD データベースをバックアップしたうえで、キャッシュ内の旧 sqlite へ
 #      pacman -U で戻して起動し直す。
 #   C. selfcode / easy-lxd が有効化済みなのに起動していない場合は起動する。
+#   D. (--ignore-args のとき) LXD が既知の壊れた dqlite/sqlite の組み合わせに
+#      当たる場合だけ、更新コマンドへ渡す "--ignore sqlite" を標準出力へ出す。
+#      恒常的な IgnorePkg ではなく、その回の更新だけ sqlite を除外することで
+#      「上げる -> LXD クラッシュ -> 戻す」の繰り返し自体を止める。dqlite か
+#      sqlite の版が変われば一度だけ再試行し、結果 (成功/失敗) を状態ファイルへ
+#      記録して次回以降の判定に使う。
 # いずれもバージョンは固定せずキャッシュから選択し、IgnorePkg は設定しない。
 #
 # 実行経路:
@@ -37,6 +43,10 @@
 #   SIMDJSON_GUARD_SERVICES  対象サービス (空白区切り)
 #   SIMDJSON_GUARD_WAIT      ロック解放待ちの上限秒 (既定: 180)
 #   SIMDJSON_GUARD_LXD_WAIT  LXD 起動完了待ちの上限秒 (既定: 120)
+#   SIMDJSON_GUARD_STATE     既知の組み合わせ記録 (既定: /var/lib/cachyui/lxd-sqlite-guard.state)
+#   SIMDJSON_GUARD_FLOCK     ガード多重実行防止ロック (既定: /run/lock/cachyui-guard.lock)
+#   SIMDJSON_GUARD_LXD_ENABLED / _DQLITE_VERSION / _SQLITE_INSTALLED /
+#   SIMDJSON_GUARD_SQLITE_CANDIDATE  --ignore-args 判定の上書き (テスト用)
 # ============================================================
 
 set -u
@@ -50,12 +60,16 @@ LXD_WAIT="${SIMDJSON_GUARD_LXD_WAIT:-120}"
 LXD_SERVICE="lxd.service"
 LXD_SOCKET="lxd.socket"
 LXD_DB_DIR="/var/lib/lxd/database"
+STATE_FILE="${SIMDJSON_GUARD_STATE:-/var/lib/cachyui/lxd-sqlite-guard.state}"
+FLOCK_FILE="${SIMDJSON_GUARD_FLOCK:-/run/lock/cachyui-guard.lock}"
 SCHEDULE=0
 LXD_CHECK=0
+IGNORE_ARGS=0
 for arg in "$@"; do
   case "$arg" in
     --schedule) SCHEDULE=1 ;;
     --lxd-check) LXD_CHECK=1 ;;
+    --ignore-args) IGNORE_ARGS=1 ;;
   esac
 done
 if [ "$LXD_CHECK" = 1 ]; then
@@ -70,6 +84,121 @@ log() {
     logger -t cachyui-simdjson-guard -- "$*" 2>/dev/null || true
   fi
 }
+
+ver_cmp() {
+  # $1 $2 を vercmp で比較した結果 (-1/0/1) を出力
+  if command -v vercmp >/dev/null 2>&1; then
+    vercmp "$1" "$2" 2>/dev/null || echo 0
+  else
+    if [ "$1" \< "$2" ]; then echo -1; elif [ "$1" \> "$2" ]; then echo 1; else echo 0; fi
+  fi
+}
+
+pkg_installed_version() {
+  pacman -Q "$1" 2>/dev/null | awk '{print $2}'
+}
+
+upstream_version() {
+  # 1.18.8-1.1 -> 1.18.8 / 3.55.0-1 -> 3.55.0 (epoch と pkgrel を落とす)
+  local v="$1"
+  v="${v#*:}"
+  v="${v%-*}"
+  printf '%s' "$v"
+}
+
+state_has() {
+  [ -f "$STATE_FILE" ] && grep -qxF "$1" "$STATE_FILE" 2>/dev/null
+}
+
+state_add() {
+  # 記録は root 実行時のみ。書けない環境では黙って諦める (判定は既知条件で効く)。
+  local dir
+  dir="$(dirname "$STATE_FILE")"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  touch "$STATE_FILE" 2>/dev/null || return 0
+  grep -qxF "$1" "$STATE_FILE" 2>/dev/null || echo "$1" >> "$STATE_FILE" 2>/dev/null || true
+  chmod 644 "$STATE_FILE" 2>/dev/null || true
+}
+
+state_set_last_lxd_ok() {
+  # $1=sqlite版 $2=dqlite版。直近に LXD 起動確認が済んだことを記録し、
+  # フック経由と更新末尾の直接実行が重なったときの二重再起動を避ける。
+  local dir tmp
+  dir="$(dirname "$STATE_FILE")"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  tmp="$(mktemp "$dir/.lxd-sqlite-guard.XXXXXX" 2>/dev/null)" || return 0
+  if [ -f "$STATE_FILE" ]; then
+    grep -v '^last_lxd_ok=' "$STATE_FILE" > "$tmp" 2>/dev/null || true
+  fi
+  echo "last_lxd_ok=$(date +%s) $1 $2" >> "$tmp"
+  chmod 644 "$tmp" 2>/dev/null || true
+  mv "$tmp" "$STATE_FILE" 2>/dev/null || rm -f "$tmp"
+}
+
+record_lxd_ok() {
+  # LXD が現在の sqlite で起動できた。sqlite 3.55 以降なら「良い組み合わせ」
+  # として記録し、次回以降は除外せず通常更新に戻す。
+  local sqlite_ver dqlite_ver
+  sqlite_ver="$(pkg_installed_version sqlite)"
+  dqlite_ver="$(pkg_installed_version dqlite)"
+  [ -n "$sqlite_ver" ] && [ -n "$dqlite_ver" ] || return 0
+  state_set_last_lxd_ok "$sqlite_ver" "$dqlite_ver"
+  if [ "$(ver_cmp "$(upstream_version "$sqlite_ver")" "3.55.0")" != "-1" ]; then
+    state_add "good_pair=${dqlite_ver} $(upstream_version "$sqlite_ver")"
+  fi
+}
+
+record_lxd_bad() {
+  # LXD が現在の sqlite で起動できなかった組み合わせを記録する。
+  # 次回以降の更新では --ignore-args がこの組み合わせを除外する。
+  local sqlite_ver dqlite_ver
+  sqlite_ver="$(pkg_installed_version sqlite)"
+  dqlite_ver="$(pkg_installed_version dqlite)"
+  [ -n "$sqlite_ver" ] && [ -n "$dqlite_ver" ] || return 0
+  state_add "bad_pair=${dqlite_ver} $(upstream_version "$sqlite_ver")"
+}
+
+# --- --ignore-args: 更新コマンドへ渡す除外引数を出す (読み取りのみ) ---
+# 条件: LXD 有効 + dqlite 導入済み + sqlite の更新候補が 3.55.0 以降で、
+# かつ (既知の壊れた組み合わせ: dqlite 1.18.8 以前 x sqlite 3.55.0、
+# または状態ファイルに記録済みの bad_pair) で、good_pair 記録がない場合。
+# dqlite か sqlite の版が変われば条件から外れて一度だけ再試行され、
+# その結果が record_lxd_ok / record_lxd_bad で記録される。
+if [ "$IGNORE_ARGS" = 1 ]; then
+  lxd_enabled="${SIMDJSON_GUARD_LXD_ENABLED:-}"
+  if [ -z "$lxd_enabled" ]; then
+    if systemctl is-enabled --quiet "$LXD_SERVICE" 2>/dev/null \
+       || systemctl is-enabled --quiet "$LXD_SOCKET" 2>/dev/null; then
+      lxd_enabled=1
+    else
+      lxd_enabled=0
+    fi
+  fi
+  [ "$lxd_enabled" = 1 ] || exit 0
+  dqlite_ver="${SIMDJSON_GUARD_DQLITE_VERSION:-$(pkg_installed_version dqlite)}"
+  sqlite_installed="${SIMDJSON_GUARD_SQLITE_INSTALLED:-$(pkg_installed_version sqlite)}"
+  sqlite_candidate="${SIMDJSON_GUARD_SQLITE_CANDIDATE:-}"
+  if [ -z "$sqlite_candidate" ]; then
+    sqlite_candidate="$(pacman -Si sqlite 2>/dev/null | awk '/^(Version|バージョン)[[:space:]]*:/{sub(/^[^:]*:[[:space:]]*/, ""); print; exit}')"
+  fi
+  [ -n "$dqlite_ver" ] && [ -n "$sqlite_installed" ] && [ -n "$sqlite_candidate" ] || exit 0
+  # 更新候補が現在版より新しくなければ除外は不要
+  [ "$(ver_cmp "$sqlite_candidate" "$sqlite_installed")" = "1" ] || exit 0
+  candidate_up="$(upstream_version "$sqlite_candidate")"
+  [ "$(ver_cmp "$candidate_up" "3.55.0")" != "-1" ] || exit 0
+  state_has "good_pair=${dqlite_ver} ${candidate_up}" && exit 0
+  known_bad=0
+  state_has "bad_pair=${dqlite_ver} ${candidate_up}" && known_bad=1
+  if [ "$(ver_cmp "$(upstream_version "$dqlite_ver")" "1.18.8")" != "1" ] \
+     && [ "$candidate_up" = "3.55.0" ]; then
+    known_bad=1
+  fi
+  if [ "$known_bad" = 1 ]; then
+    echo "[simdjson-guard] LXD (dqlite ${dqlite_ver}) は sqlite ${candidate_up} で起動できない既知の組み合わせのため、今回の更新では sqlite を除外します (IgnorePkg の恒常設定ではありません。dqlite か sqlite の版が変われば再試行します)" >&2
+    printf '%s' "--ignore sqlite"
+  fi
+  exit 0
+fi
 
 # root 実行が前提 (フック / systemd-run / sudo)。非 root なら sudo を前置する。
 SUDO=""
@@ -100,6 +229,21 @@ if [ "$SCHEDULE" = 1 ]; then
   # shellcheck disable=SC2068
   ( sleep 5; "$SELF" ${RUN_ARGS[@]+${RUN_ARGS[@]}} ) >/dev/null 2>&1 &
   exit 0
+fi
+
+# --- ガード自体の多重実行を防ぐ ---
+# フック経由 (transient unit) と更新末尾の直接実行が重なると、片方が
+# さらに古い sqlite へ戻そうとして競合していた。flock で直列化し、
+# 後発は先発の完了後に状態を見直す (直近の LXD 確認済みなら再起動も省く)。
+if command -v flock >/dev/null 2>&1; then
+  mkdir -p "$(dirname "$FLOCK_FILE")" 2>/dev/null || true
+  # ロックファイルを開けない環境 (非root手動実行など) では直列化なしで続行する
+  if exec 9>"$FLOCK_FILE" 2>/dev/null; then
+    if ! flock -w 600 9; then
+      log "別のガードが実行中のため中止します"
+      exit 1
+    fi
+  fi
 fi
 
 # --- pacman ロックが解放されるまで待つ (hook 経由の遅延実行対策) ---
@@ -160,15 +304,6 @@ pkg_version() {
   b="${b%.pkg.tar.*}"
   b="${b%-*}"
   printf '%s' "$b"
-}
-
-ver_cmp() {
-  # $1 $2 を vercmp で比較した結果 (-1/0/1) を出力
-  if command -v vercmp >/dev/null 2>&1; then
-    vercmp "$1" "$2" 2>/dev/null || echo 0
-  else
-    if [ "$1" \< "$2" ]; then echo -1; elif [ "$1" \> "$2" ]; then echo 1; else echo 0; fi
-  fi
 }
 
 fix_simdjson() {
@@ -285,21 +420,43 @@ fix_lxd() {
     return 0
   fi
 
+  # 直近 (180秒以内) に同じ sqlite/dqlite の組み合わせで起動確認済みなら、
+  # フック経由と直接実行の重なりとみなして再起動を繰り返さない。
+  if systemctl is-active --quiet "$LXD_SERVICE" 2>/dev/null && [ -f "$STATE_FILE" ]; then
+    local last_line last_epoch last_sqlite last_dqlite now
+    last_line="$(grep '^last_lxd_ok=' "$STATE_FILE" 2>/dev/null | tail -n 1)"
+    if [ -n "$last_line" ]; then
+      # shellcheck disable=SC2086
+      set -- ${last_line#last_lxd_ok=}
+      last_epoch="${1:-0}"; last_sqlite="${2:-}"; last_dqlite="${3:-}"
+      now="$(date +%s)"
+      if [ "$last_sqlite" = "$(pkg_installed_version sqlite)" ] \
+         && [ "$last_dqlite" = "$(pkg_installed_version dqlite)" ] \
+         && [ $((now - last_epoch)) -ge 0 ] && [ $((now - last_epoch)) -lt 180 ]; then
+        log "LXD は直近に起動確認済みのため再起動を省略します"
+        return 0
+      fi
+    fi
+  fi
+
   if systemctl is-active --quiet "$LXD_SERVICE" 2>/dev/null; then
     log "LXD を再起動して新しいライブラリで起動するか確認します (コンテナは停止しません)"
     if lxd_start_attempt restart; then
       log "LXD は正常に再起動できました"
+      record_lxd_ok
       return 0
     fi
   else
     log "LXD が起動していないため起動を試みます"
     if lxd_start_attempt start; then
       log "LXD を起動できました"
+      record_lxd_ok
       return 0
     fi
   fi
 
   log "LXD が起動できませんでした。詰まっている起動を止め、旧 sqlite への切り戻しを試みます"
+  record_lxd_bad
   # shellcheck disable=SC2086
   $SUDO systemctl stop "$LXD_SOCKET" >/dev/null 2>&1 || true
   # shellcheck disable=SC2086
@@ -343,6 +500,7 @@ fix_lxd() {
   $SUDO systemctl start "$LXD_SOCKET" >/dev/null 2>&1 || true
   if lxd_start_attempt start; then
     log "完了: sqlite を ${candidate_ver} に戻して LXD を復旧しました"
+    state_set_last_lxd_ok "$candidate_ver" "$(pkg_installed_version dqlite)"
     return 0
   fi
   log "エラー: sqlite を戻しても LXD が起動できません。/var/log/lxd/lxd.log を確認してください"
