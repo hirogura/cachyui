@@ -338,3 +338,6 @@ body{font-family:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-ser
 .disk-btn.unmount{color:var(--danger-color);border-color:var(--danger-color)}
 .disk-btn.unmount:hover{background:var(--danger-color);color:#fff}
 .tree-empty-parts{font-size:12px;color:var(--text-tertiary);padding:2px 6px 2px 23px}
+
+/* ドラッグ中は遷移アニメーションを止めて引っかかりを減らす */
+body.dnd-active .file-item,body.dnd-active .split-file-item,body.dnd-active .tree-item-content{transition:none}

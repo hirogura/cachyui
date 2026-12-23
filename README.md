@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.8.8**
+現在のバージョン: **v.6.8.9**
+
+## v.6.8.9 の主な変更点
+
+- selfEx (v.2.6.7): ペイン間ドラッグ中の引っかかりを軽減しました。子要素への遷移でドロップ先ハイライトが点滅しないよう dragleave の判定を修正し、ドラッグ中は項目の遷移アニメーションを停止します。
 
 ## v.6.8.8 の主な変更点
 
