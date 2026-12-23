@@ -3,7 +3,12 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.8.1**
+現在のバージョン: **v.6.8.2**
+
+## v.6.8.2 の主な変更点
+
+- VM Manager の定義XML生成 (新規作成・編集) に `<pm>` 要素 (suspend-to-mem / suspend-to-disk 有効) を追加し、ゲストに ACPI S3/S4 が提示されるようにしました。これが無いとゲストがサスペンドしても QEMU が suspended 状態にならず、「スタンバイ復帰」 (dompmwakeup) で起こせませんでした。既存VMは設定を保存し直すと反映されます (次回起動から有効)。
+- 「スタンバイ復帰」でウェイクアップイベントが送れない場合 (s2idle/フリーズで寝ている等) は、キー送信 (左Shift) でも復帰を試みるフォールバックを追加しました。
 
 ## v.6.8.1 の主な変更点
 

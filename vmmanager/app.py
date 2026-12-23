@@ -1229,6 +1229,20 @@ def vm_edit(name):
         return jsonify({"error": str(e)}), 400
 
 
+def _pm_lines():
+    """ゲストのスタンバイ (ACPI S3/S4) を有効にする <pm> 要素の XML 行。
+
+    これが無いとゲストに S3 が提示されず、サスペンドしても QEMU は
+    suspended 状態にならないため dompmwakeup で復帰できない。
+    """
+    return [
+        "  <pm>",
+        "    <suspend-to-mem enabled='yes'/>",
+        "    <suspend-to-disk enabled='yes'/>",
+        "  </pm>",
+    ]
+
+
 def _vdagent_channel_lines(spice_enabled):
     """vdagent チャネルの XML 行を返す。
 
@@ -1427,6 +1441,7 @@ def _build_edit_xml(config):
             lines.append("  </clock>")
         else:
             lines.append("  <clock offset='utc'/>")
+    lines.extend(_pm_lines())
     lines.append("  <devices>")
 
     if disk_order:
@@ -1784,8 +1799,15 @@ def vm_action(name):
             # ゲストOSをスタンバイ (ACPI S3) に入れる
             dom.pMSuspendForDuration(libvirt.VIR_NODE_SUSPEND_TARGET_MEM, 0, 0)
         elif action == "pm_wakeup":
-            # スタンバイ中のゲストOSへウェイクアップイベントを送る
-            dom.pMWakeup(0)
+            # スタンバイ中のゲストOSへウェイクアップイベントを送る。
+            # QEMU が suspended 状態でない場合 (s2idle/フリーズで寝ている等) は
+            # system_wakeup が失敗するので、キー送信でも起こしにいく。
+            try:
+                dom.pMWakeup(0)
+            except libvirt.libvirtError:
+                # 左Shift (Linux keycode 42): 副作用の小さいキーで起こす
+                dom.sendKey(libvirt.VIR_KEYCODE_SET_LINUX, 0, [42], 0)
+                result = {"success": True, "message": "ウェイクアップイベントは送れなかったため、キー送信で復帰を試みました"}
         elif action == "reboot":
             dom.reboot()
         elif action == "autostart_on":
@@ -2580,6 +2602,7 @@ def _build_vm_xml(config):
         lines.append("  </clock>")
     else:
         lines.append("  <clock offset='utc'/>")
+    lines.extend(_pm_lines())
     lines.append("  <devices>")
 
     try:

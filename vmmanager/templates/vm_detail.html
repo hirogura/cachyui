@@ -904,7 +904,7 @@ function vmAction(action) {
         body: JSON.stringify({action: action})
     })
     .then(r => r.json())
-    .then(d => { if (d.error) alert('エラー: ' + d.error); else location.reload(); })
+    .then(d => { if (d.error) alert('エラー: ' + d.error); else { if (d.message) alert(d.message); location.reload(); } })
     .catch(err => alert('通信エラー: ' + err));
 }
 
