@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.8.6**
+現在のバージョン: **v.6.8.7**
+
+## v.6.8.7 の主な変更点
+
+- selfEx (v.2.6.5): OnlyOffice 用 Docker ブリッジ待ち受けを、文書取得 (`GET /api/view`) とコールバック (`POST /api/onlyoffice/callback`) の2経路だけに制限しました。コンテナから認証なしで全APIに届く状態を解消します。
 
 ## v.6.8.6 の主な変更点
 
