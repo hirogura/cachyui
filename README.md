@@ -3,7 +3,12 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.8.11**
+現在のバージョン: **v.6.9.0**
+
+## v.6.9.0 の主な変更点
+
+- cachy-UI本体: 外部サイトからの操作（CSRF）を防ぐため、変更系HTTPリクエストとWebSocket接続（ターミナル・各アプリ中継）でOrigin／Sec-Fetch-Siteを確認し、クロスサイト接続を拒否するミドルウェアを追加しました。同梱アプリ（selfEx・selfcode・EasyLXD・VM Manager）への中継も同一オリジン経由のためまとめて守られます。
+- あわせて同梱アプリ全体のチェック結果を反映した版です（Disk Manager v.1.0.1／EasyLXD v3.1.1／selfEx v.2.6.7／selfcode v.4.7.1）。
 
 ## v.6.8.11 の主な変更点
 
