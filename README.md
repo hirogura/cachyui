@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.9.3**
+現在のバージョン: **v.6.9.4**
+
+## v.6.9.4 の主な変更点
+
+- 「リモート操作」タブの「VNCで接続」カードで、「半角/全角」ボタンの右に「スクリーンショット」ボタンを追加しました。押すと VNC 画面 (iframe 内の noVNC 描画 canvas) をこのPCの実画面の解像度のまま PNG 画像としてダウンロード保存します (ファイル名は `screenshot-YYYYMMDD-HHMMSS.png`)。接続中のみ有効です。
 
 ## v.6.9.3 の主な変更点
 
