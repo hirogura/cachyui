@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.9.1**
+現在のバージョン: **v.6.9.2**
+
+## v.6.9.2 の主な変更点
+
+- VM Manager 詳細画面の VNC コンソールにある「クリップボード」ボタンを「スクリーンショット」ボタンに置き換えました。押すと VNC 画面 (noVNC の描画 canvas) をゲスト画面の実解像度のまま PNG 画像としてダウンロード保存します (ファイル名は `<VM名>-YYYYMMDD-HHMMSS.png`)。クリップボード送信は standalone コンソール画面 (`/vm/<name>/console`) 側に残しています。
 
 ## v.6.9.1 の主な変更点
 
