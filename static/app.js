@@ -2357,6 +2357,7 @@ function renderVncCard(data) {
           <button type="button" class="btn btn-sm ${vncSize === 'm' ? 'btn-primary' : 'btn-secondary'}" data-vnc-size="m" onclick="setVncSize('m')">中</button>
           <button type="button" class="btn btn-sm ${vncSize === 'l' ? 'btn-primary' : 'btn-secondary'}" data-vnc-size="l" onclick="setVncSize('l')">大</button>
         </span>
+        <button class="btn btn-secondary" id="btn-vnc-hankaku" onclick="sendVncHankaku()" disabled title="半角/全角キーをVNC先に送信します">半角/全角</button>
         <button class="btn btn-secondary" id="btn-vnc-fullscreen" onclick="toggleVncFullscreen()" disabled>全画面</button>
         <button class="btn btn-secondary" id="btn-vnc-disconnect" onclick="disconnectRemoteDesktopVnc()" disabled>切断</button>
         <button class="btn btn-primary" id="btn-vnc-connect" onclick="connectRemoteDesktopVnc()">VNCで接続</button>
@@ -2549,6 +2550,8 @@ async function connectRemoteDesktopVnc() {
     if (disconnectBtn) disconnectBtn.disabled = false;
     const fullscreenBtn = document.getElementById('btn-vnc-fullscreen');
     if (fullscreenBtn) fullscreenBtn.disabled = false;
+    const hankakuBtn = document.getElementById('btn-vnc-hankaku');
+    if (hankakuBtn) hankakuBtn.disabled = false;
     showRemoteDesktopStatus(data.message || 'VNCで接続しました', 'success');
     sessionEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (e) {
@@ -2568,6 +2571,8 @@ function disconnectRemoteDesktopVnc() {
   if (disconnectBtn) disconnectBtn.disabled = true;
   const fullscreenBtn = document.getElementById('btn-vnc-fullscreen');
   if (fullscreenBtn) fullscreenBtn.disabled = true;
+  const hankakuBtn = document.getElementById('btn-vnc-hankaku');
+  if (hankakuBtn) hankakuBtn.disabled = true;
   showRemoteDesktopStatus('VNCを切断しました（VNCサーバー自体は次回の接続を速くするため起動したままです）', 'info');
 }
 
@@ -2576,6 +2581,24 @@ function toggleVncFullscreen() {
   if (!el || el.style.display === 'none') return;
   if (document.fullscreenElement) document.exitFullscreen();
   else if (el.requestFullscreen) el.requestFullscreen();
+}
+
+// 半角/全角キー (XK_Zenkaku_Hankaku) を iframe 内の noVNC 経由で送信する。
+// keysym のみだとゲスト側のキーマップ変換で反映されないため、物理スキャンコード
+// 0x29 に対応する物理キー名 "Backquote" を併せて渡す (VM Manager 詳細画面と同じ方式)。
+// iframe は同一オリジンで、noVNC 側 (vnc.html) が window.UI を公開している。
+function sendVncHankaku() {
+  const frame = document.getElementById('vnc-frame');
+  const rfb = frame && frame.contentWindow && frame.contentWindow.UI
+    ? frame.contentWindow.UI.rfb : null;
+  if (!rfb || typeof rfb.sendKey !== 'function') {
+    showRemoteDesktopStatus('VNC接続がまだ完了していないため、半角/全角キーを送信できません', 'error');
+    return;
+  }
+  rfb.sendKey(0xff2a, 'Backquote');
+  // 送信後もそのまま入力を続けられるよう、フォーカスを VNC 画面へ戻す
+  if (typeof rfb.focus === 'function') rfb.focus();
+  else if (frame.contentWindow) frame.contentWindow.focus();
 }
 
 // IronRDP の WASM は cachy-UI と同一オリジンで配信する (公開ポート追加なし)。

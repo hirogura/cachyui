@@ -94,6 +94,10 @@
 
         // See docs/EMBEDDING.md for a list of possible settings.
 
+        // cachy-UI 本体 (親フレーム、同一オリジン) の「半角/全角」ボタンから
+        // UI.rfb.sendKey() を呼べるよう公開する。
+        window.UI = UI;
+
         UI.start({ settings: { defaults: defaults,
                                mandatory: mandatory } });
     </script>

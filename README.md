@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.6.9.2**
+現在のバージョン: **v.6.9.3**
+
+## v.6.9.3 の主な変更点
+
+- 「リモート操作」タブの「VNCで接続」カードで、「全画面」ボタンの左に「半角/全角」ボタンを追加しました。押すと半角/全角キー (XK_Zenkaku_Hankaku、物理キー名 `Backquote` 併記) を iframe 内の noVNC 経由でこのPCへ送信し、フォーカスを VNC 画面へ戻します。接続中のみ有効です。あわせて同梱 noVNC の `vnc.html` が `window.UI` を公開し、親フレームから `UI.rfb.sendKey()` を呼べるようにしました。
 
 ## v.6.9.2 の主な変更点
 
