@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.7.0.0**
+現在のバージョン: **v.7.0.1**
+
+## v.7.0.1 の主な変更点
+
+- selfcode 初回起動時の最小幅指定にエディタ (130px) も追加しました。メモ (280px) と合わせて、初回はエディタとメモが最小幅で開きます。
 
 ## v.7.0.0 の主な変更点
 

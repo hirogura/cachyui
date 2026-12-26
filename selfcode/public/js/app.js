@@ -3085,8 +3085,8 @@ const App = (() => {
   async function boot() {
     // 初回起動 (表示状態の保存がまだ無い) は、エクスプローラ / エディタ /
     // ターミナル / GitHub / メモ の全パネルを開いた状態にする。
-    // エクスプローラとエディタは既定で表示。メモはドラッグで狭くできる
-    // 最小幅 (280px) にする。以後は保持した設定通りに復元する。
+    // エクスプローラとエディタは既定で表示。エディタとメモはドラッグで
+    // 狭くできる最小幅 (130px / 280px) にする。以後は保持した設定通りに復元する。
     const firstRunLayout =
       localStorage.getItem(TERM_VISIBLE_KEY) === null &&
       localStorage.getItem(MEMO_VISIBLE_KEY) === null &&
@@ -3095,6 +3095,7 @@ const App = (() => {
       try {
         localStorage.setItem(TERM_VISIBLE_KEY, "1");
         localStorage.setItem("selfcode.githubVisible", "1");
+        localStorage.setItem(EDITOR_W_KEY, String(EDITOR_W_MIN));
       } catch {}
       els.memoPanel.style.width = "280px";
       try { localStorage.setItem(MEMO_W_KEY, "280"); } catch {}
