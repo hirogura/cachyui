@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.7.0.7**
+現在のバージョン: **v.7.0.8**
+
+## v.7.0.8 の主な変更点
+
+- 本体アップデート (selfupdate) で、セットアップ完了後・本体再起動前に同梱3アプリ (selfcode / EasyLXD / selfEx) の sync スクリプトを順に自動実行するようになりました。未インストールのアプリはスキップし、sync に失敗しても本体アップデートは完了扱いで続行します。各アプリの結果 (成功 / スキップ / 失敗) はアップデートのログとステータス API (`bundled_sync`) に残り、完了時の画面表示にも出ます。setup.sh 側の同梱同期と二重に実行しないよう、setup.sh に `--skip-bundled-sync` オプションを追加しました (手動で setup.sh を実行した場合は従来通り全同梱アプリを同期します)。
 
 ## v.7.0.7 の主な変更点
 

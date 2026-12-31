@@ -152,8 +152,13 @@ async function waitForCachyUI(timeoutMs = 60000) {
 }
 
 // アップデート完了後の自動連携: 再起動 → リフレッシュ → リロード
-async function autoRestartAndRefreshAfterUpdate() {
-  showStatus('アップデート完了！自動で「cachy-UI再起動」を実行します...', 'success');
+async function autoRestartAndRefreshAfterUpdate(syncSummary, syncFailed) {
+  showStatus(
+    syncSummary
+      ? `アップデート完了！${syncSummary} 自動で「cachy-UI再起動」を実行します...`
+      : 'アップデート完了！自動で「cachy-UI再起動」を実行します...',
+    syncFailed ? 'error' : 'success'
+  );
   const ok = await restartCachyUI(true);
   if (!ok) {
     showStatus('自動再起動に失敗しました。サイドバーの「cachy-UI再起動」を手動で実行してください', 'error');
@@ -189,8 +194,15 @@ async function rebootSystem() {
 // ===== cachy-UI update =====
 let cachyuiUpdateState = null; // { t, phase }
 
+function formatBundledSyncSummary(data) {
+  const list = data && Array.isArray(data.bundled_sync) ? data.bundled_sync : [];
+  if (!list.length) return '';
+  const ja = { success: '成功', skipped: 'スキップ', failed: '失敗' };
+  return '同梱アプリ自動更新: ' + list.map(x => `${x.label || x.app}=${ja[x.status] || x.status}`).join(' / ') + '。';
+}
+
 async function updateCachyUI() {
-  if (!confirm('cachy-UIを更新しますか？\nGitHubから最新版を取得してセットアップします。\n\n・完了まで数分かかる場合があります\n・完了後は自動で「cachy-UI再起動」→「cachy-UIリフレッシュ」を実行します')) return;
+  if (!confirm('cachy-UIを更新しますか？\nGitHubから最新版を取得してセットアップします。\n\n・完了前に同梱アプリ (selfcode / EasyLXD / selfEx) も自動更新します (未インストールはスキップ)\n・完了まで数分かかる場合があります\n・完了後は自動で「cachy-UI再起動」→「cachy-UIリフレッシュ」を実行します')) return;
 
   showStatus('アップデートを開始しています...', 'info');
   try {
@@ -222,8 +234,16 @@ function pollServuiUpdate() {
       if (data.done && !data.running) {
         st.phase = 'done';
         // アップデート完了後は自動で再起動→リフレッシュを実行する
-        autoRestartAndRefreshAfterUpdate();
+        const syncSummary = formatBundledSyncSummary(data);
+        const syncFailed = Array.isArray(data.bundled_sync)
+          && data.bundled_sync.some(x => x.status === 'failed');
+        autoRestartAndRefreshAfterUpdate(syncSummary, syncFailed);
         return;
+      }
+      const syncCount = Array.isArray(data.bundled_sync) ? data.bundled_sync.length : 0;
+      if (syncCount > (st.syncCount || 0)) {
+        st.syncCount = syncCount;
+        showStatus(formatBundledSyncSummary(data), 'info');
       }
       if (!data.running && !data.done) {
         st.phase = 'done';
@@ -231,7 +251,7 @@ function pollServuiUpdate() {
         showStatus(`アップデートに失敗しました ${lastLine.slice(0, 120)}`, 'error');
         return;
       }
-      if (Date.now() - st.t > 15 * 60 * 1000) {
+      if (Date.now() - st.t > 60 * 60 * 1000) {
         st.phase = 'done';
         showStatus('アップデートの状態を確認できませんでした（タイムアウト）', 'error');
         return;

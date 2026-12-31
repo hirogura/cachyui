@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.7.0.7")
+app = FastAPI(title="cachy-UI", version="v.7.0.8")
 
 
 class CrossSiteGuardMiddleware:
@@ -5496,6 +5496,93 @@ else:
     CACHYUI_UPDATE_LOG = f"/tmp/cachyui-update-{os.getuid()}.log"
     CACHYUI_UPDATE_PID = f"/tmp/cachyui-update-{os.getuid()}.pid"
 
+# 本体アップデート後に自動更新 (sync) する同梱アプリ。順序固定。
+# (app名, 表示名, syncスクリプト名)
+CACHYUI_BUNDLED_SYNC_APPS = (
+    ("selfcode", "selfcode", "sync-selfcode.sh"),
+    ("easylxd", "EasyLXD", "sync-easylxd.sh"),
+    ("selfex", "selfEx", "sync-selfex.sh"),
+)
+_SYNC_RESULT_RE = re.compile(
+    r"^__CACHYUI_SYNC_RESULT__ app=(\S+) status=(success|skipped|failed)\s*$",
+    re.MULTILINE,
+)
+
+
+def _parse_bundled_sync_results(log_text: str) -> list:
+    """アップデートログの結果マーカーから同梱アプリの sync 結果を返す。
+
+    同じアプリが複数回出てきた場合は最後の結果を採用し、
+    CACHYUI_BUNDLED_SYNC_APPS の順序で返す。
+    """
+    labels = {app: label for app, label, _ in CACHYUI_BUNDLED_SYNC_APPS}
+    latest = {}
+    for app, status in _SYNC_RESULT_RE.findall(log_text or ""):
+        if app in labels:
+            latest[app] = status
+    return [
+        {"app": app, "label": labels[app], "status": latest[app]}
+        for app, _, _ in CACHYUI_BUNDLED_SYNC_APPS
+        if app in latest
+    ]
+
+
+def _bundled_sync_script_lines() -> list:
+    """本体更新成功後に同梱3アプリを sync する bash 行を返す。
+
+    - インストール済みかどうかは sync スクリプト自身の判定に任せ、
+      「インストール先が見つかりません」で終了した場合は skipped とする。
+    - cachyui.service は User=root のため通常はそのまま実行できる。
+      非 root で起動されている場合のみ sudo -n で実行する
+      (パスワード入力待ちで固まらないよう -n 付き)。
+    - sync の失敗で本体アップデートを失敗扱いにしない。結果は
+      __CACHYUI_SYNC_RESULT__ マーカーとしてログに残す。
+    - 完了マーカー (__CACHYUI_UPDATE_DONE__) より前に実行するため、
+      フロントエンドによる本体再起動とは競合しない。
+    """
+    app_dir = Path(__file__).resolve().parent
+    lines = [
+        # tee 経由でも sync 本体の終了コードを拾えるようにする
+        # (これが無いとパイプラインの終了コードは tee のものになる)
+        "set -o pipefail",
+        "sync_bundled_app() {",
+        '  local app="$1" label="$2" script="$3"',
+        "  local tmp rc status",
+        '  tmp=$(mktemp) || { echo "__CACHYUI_SYNC_RESULT__ app=$app status=failed";'
+        ' echo "[cachy-UI update] $label の自動更新に失敗しました (一時ファイルを作成できません)"; return 0; }',
+        '  echo "[cachy-UI update] 同梱アプリを自動更新します: $label"',
+        "  rc=0",
+        '  if [ "$(id -u)" -eq 0 ]; then',
+        '    bash "$script" 2>&1 | tee "$tmp" || rc=${PIPESTATUS[0]}',
+        "  else",
+        '    sudo -n bash "$script" 2>&1 | tee "$tmp" || rc=${PIPESTATUS[0]}',
+        "  fi",
+        '  if [ "$rc" -eq 0 ]; then',
+        "    status=success",
+        '    echo "[cachy-UI update] $label の自動更新が完了しました"',
+        '  elif grep -q "インストール先が見つかりません" "$tmp"; then',
+        "    status=skipped",
+        '    echo "[cachy-UI update] $label は未インストールのため自動更新をスキップしました"',
+        "  else",
+        "    status=failed",
+        '    echo "[cachy-UI update] $label の自動更新に失敗しました (exit $rc)。本体アップデートは完了扱いとして続行します"',
+        "  fi",
+        '  echo "__CACHYUI_SYNC_RESULT__ app=$app status=$status"',
+        '  rm -f "$tmp"',
+        "  return 0",
+        "}",
+        'echo "[cachy-UI update] 同梱アプリ (selfcode / EasyLXD / selfEx) を自動更新します"',
+    ]
+    for app, label, script_name in CACHYUI_BUNDLED_SYNC_APPS:
+        lines.append(
+            "sync_bundled_app "
+            + " ".join(
+                shlex.quote(x)
+                for x in (app, label, str(app_dir / script_name))
+            )
+        )
+    return lines
+
 
 @app.post("/api/system/selfupdate")
 async def system_selfupdate():
@@ -5506,6 +5593,8 @@ async def system_selfupdate():
     完了後はフロントエンドが自動で再起動→リフレッシュを実行する。
     システム全体更新 (pacman -Syu) は行わず cachy-UIのみ更新する。
     システム更新はパッケージ管理/Cachy-Updateから個別に実行する。
+    セットアップ完了後・完了マーカーの前に、同梱3アプリ
+    (selfcode / EasyLXD / selfEx) の sync を順に実行する。
     """
     try:
         with open(CACHYUI_UPDATE_PID, encoding="utf-8") as f:
@@ -5539,7 +5628,14 @@ async def system_selfupdate():
         'fi',
         "rm -rf /tmp/cachyui-update",
         "git clone --depth 1 https://github.com/hirogura/cachyui.git /tmp/cachyui-update",
-        "bash /tmp/cachyui-update/setup.sh --no-restart --skip-sysupdate",
+        # setup.sh 側の同梱同期と二重実行にならないよう、3アプリは
+        # setup.sh では除き、下で結果マーカー付きで順に実行する。
+        # 他の同梱アプリは setup.sh 側で従来通り同期される。
+        # (旧版から更新する場合は旧 main.py がこの指定を付けないため、
+        #  新しい setup.sh 側の同期で3アプリも更新される)
+        "bash /tmp/cachyui-update/setup.sh --no-restart --skip-sysupdate"
+        " --skip-bundled-sync selfcode,easylxd,selfex",
+    ] + _bundled_sync_script_lines() + [
         'echo "[cachy-UI update] done $(date)"',
         "echo __CACHYUI_UPDATE_DONE__",
     ]) + "\n"
@@ -5568,15 +5664,22 @@ async def system_selfupdate_status():
 
     log_tail = ""
     done = False
+    bundled_sync = []
     try:
         with open(CACHYUI_UPDATE_LOG, encoding="utf-8", errors="replace") as f:
             content = f.read()
         done = "__CACHYUI_UPDATE_DONE__" in content
         log_tail = content[-3000:]
+        bundled_sync = _parse_bundled_sync_results(content)
     except OSError:
         pass
 
-    return {"running": running, "done": done, "log": log_tail}
+    return {
+        "running": running,
+        "done": done,
+        "log": log_tail,
+        "bundled_sync": bundled_sync,
+    }
 
 
 @app.post("/api/system/reboot")

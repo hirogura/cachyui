@@ -6,11 +6,15 @@
 # cachy-UI のセットアップスクリプト。
 #
 # Usage: sudo bash setup.sh [--branch <name>] [--no-restart] [--skip-sysupdate]
+#                           [--skip-bundled-sync <app>[,<app>...]]
 #
 # Options:
 #   --branch <name>   Install from the given branch (default: main)
 #   --no-restart      Deploy files only; restart cachy-UI manually
 #   --skip-sysupdate  システム全体更新 (pacman -Syu) を行わず cachy-UIのみ更新する
+#   --skip-bundled-sync <list>
+#                     指定した同梱アプリの同期を setup.sh では行わない
+#                     (本体アップデート側で結果付きで実行する場合に使う)
 #
 # This script:
 # 1. Installs system dependencies (pacman)
@@ -36,6 +40,7 @@ REPO_URL="https://github.com/hirogura/cachyui.git"
 BRANCH="main"
 NO_RESTART=0
 SKIP_SYSUPDATE=0
+SKIP_BUNDLED_SYNC=""
 
 # インストール先はプライマリユーザーのホーム配下に統一する。
 # sudo 経由でも uid 1000 (なければ SUDO_USER) のホームを解決する。
@@ -85,6 +90,11 @@ while [[ $# -gt 0 ]]; do
     --skip-sysupdate)
       SKIP_SYSUPDATE=1
       shift
+      ;;
+    --skip-bundled-sync)
+      [[ $# -ge 2 ]] || err "--skip-bundled-sync requires a value"
+      SKIP_BUNDLED_SYNC="$2"
+      shift 2
       ;;
     *)
       err "Unknown option: $1"
@@ -354,11 +364,35 @@ fi
 
 # --- 同梱アプリ (selfcode / Disk Manager) のソースをインストール先へ反映 ---
 # cachy-UI を更新した際に同梱版も最新版になるようにする。未インストールならスキップ。
+# 本体アップデート (selfupdate) から呼ばれた場合は、selfcode / EasyLXD / selfEx の
+# 3アプリは --skip-bundled-sync で除かれ、呼び出し側で結果付きで実行される
+# (二重実行の回避)。旧版から更新する場合はこの指定が無いため、ここで3アプリも
+# 同期される。結果は __CACHYUI_SYNC_RESULT__ マーカーとしてログに残し、
+# 未インストール (skipped) と失敗 (failed) を区別する。同期の失敗で
+# セットアップ全体は失敗扱いにしない。
 for bundled_app in selfcode diskmanager selfex vmmanager easylxd selfrdp ventoyui; do
   sync_script="$APP_DIR/sync-${bundled_app}.sh"
+  case ",${SKIP_BUNDLED_SYNC}," in
+    *",${bundled_app},"*)
+      log "Bundled ${bundled_app} sync is handled by the caller; skipping in setup.sh"
+      continue
+      ;;
+  esac
   if [[ -f "$sync_script" ]]; then
     log "Syncing bundled ${bundled_app} source..."
-    bash "$sync_script" || warn "${bundled_app} の同期をスキップしました (未インストールなど)"
+    sync_tmp=$(mktemp)
+    sync_rc=0
+    bash "$sync_script" 2>&1 | tee "$sync_tmp" || sync_rc=${PIPESTATUS[0]}
+    if [[ $sync_rc -eq 0 ]]; then
+      echo "__CACHYUI_SYNC_RESULT__ app=${bundled_app} status=success"
+    elif grep -q "インストール先が見つかりません" "$sync_tmp"; then
+      warn "${bundled_app} は未インストールのため同期をスキップしました"
+      echo "__CACHYUI_SYNC_RESULT__ app=${bundled_app} status=skipped"
+    else
+      warn "${bundled_app} の同期に失敗しました (exit ${sync_rc})。セットアップは続行します"
+      echo "__CACHYUI_SYNC_RESULT__ app=${bundled_app} status=failed"
+    fi
+    rm -f "$sync_tmp"
   fi
 done
 
