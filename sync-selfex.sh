@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # cachy-UI に同梱された selfEx ソースをインストール先へ反映する。
-# server.js (シークレットを含む生成物) / node_modules は原則保持し、
+# サーバーは Rust 版のため、反映先で cargo build --release してバイナリを配置する。
+# server.js (シークレットを含む生成物) / node_modules は保持する。
+# Rust 版は起動時に server.js から設定値 (PORT / ONLYOFFICE_PORT / ROOT_DIR /
+# ONLYOFFICE_SECRET) を読み取るため、server.js は設定の正本として残す。
 # server.js.template が変更された場合のみ設定値を引き継いで再生成する。
 set -euo pipefail
 
@@ -30,6 +33,13 @@ else
   exit 1
 fi
 
+# sudo 経由では対象ユーザーの ~/.cargo/bin が PATH に無いことがある
+export PATH="$TARGET_HOME/.cargo/bin:$PATH"
+command -v cargo >/dev/null 2>&1 || {
+  echo "cargo が見つかりません。Rustツールチェーンをインストールしてください (例: sudo pacman -S rustup && rustup default stable)。" >&2
+  exit 1
+}
+
 # テンプレートが変わった場合のみ server.js を作り直す (既存の設定値を引き継ぐ)
 NEEDS_REGEN=0
 if [[ -f "$DEST/server/server.js.template" ]] && \
@@ -38,7 +48,8 @@ if [[ -f "$DEST/server/server.js.template" ]] && \
 fi
 
 echo "同梱ソースを反映します: $SRC -> $DEST"
-tar -C "$SRC" --exclude='server/node_modules' --exclude='server/server.js' -cf - . | tar -C "$DEST" -xf -
+tar -C "$SRC" --exclude='server/node_modules' --exclude='server/server.js' \
+  --exclude='rust/target' --exclude='selfex' -cf - . | tar -C "$DEST" -xf -
 
 if [[ $NEEDS_REGEN -eq 1 && -f "$DEST/server/server.js" ]]; then
   SERVER_JS="$DEST/server/server.js"
@@ -63,8 +74,17 @@ if [[ $NEEDS_REGEN -eq 1 && -f "$DEST/server/server.js" ]]; then
     -e "s,__ROOT_DIR__,${ROOT_VAL},g" \
     -e "s,__OO_SECRET__,${SECRET_VAL},g" \
     "$SERVER_JS"
-  chmod 0644 "$SERVER_JS"
+  chmod 0600 "$SERVER_JS"
 fi
 
+echo "Rust版 selfEx をビルドします..."
+# rustup のツールチェーンは対象ユーザー側にあるため、root 実行時はそのユーザーでビルドする
+if [[ "$(id -u)" -eq 0 && -n "$PRIMARY_USER" && "$PRIMARY_USER" != "root" ]]; then
+  runuser -u "$PRIMARY_USER" -- env HOME="$TARGET_HOME" PATH="$TARGET_HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" bash -c "cd '$DEST/rust' && cargo build --release"
+else
+  (cd "$DEST/rust" && cargo build --release)
+fi
+install -m 0755 "$DEST/rust/target/release/selfex" "$DEST/selfex"
+
 systemctl restart selfex.service
-echo "selfEx を反映し、サービスを再起動しました。"
+echo "selfEx (Rust版) を反映し、サービスを再起動しました。"

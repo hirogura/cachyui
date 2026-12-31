@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.7.0.3**
+現在のバージョン: **v.7.0.4**
+
+## v.7.0.4 の主な変更点
+
+- selfEx のサーバーを Node.js から Rust に書き換えました (selfex/rust/)。フロント (public/) は外置きでディスクから配信するため、フロント修正は再ビルド不要です。API・設定値 (server.js 生成物からの引き継ぎ) は互換で、Node / npm / node-pty が不要になりました。sync-selfex.sh は反映先で cargo build --release してバイナリを配置します。
 
 ## v.7.0.3 の主な変更点
 
