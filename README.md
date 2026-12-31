@@ -3,7 +3,13 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.7.0.4**
+現在のバージョン: **v.7.0.5**
+
+## v.7.0.5 の主な変更点
+
+- selfcode / EasyLXD / selfEx の Rust バイナリを musl 静的リンクにしました。glibc のバージョンに依存しない単一バイナリになり、sync スクリプトは musl ターゲットでビルドします (musl-gcc が必要)。
+- install スクリプト3本 (selfcode / EasyLXD / selfEx) を Rust 版対応にしました。Node / npm / node-pty の導入をやめ、GitHub Releases の musl バイナリを取得し、取得できない場合は cargo build にフォールバックします。selfcode の monaco/xterm は npm レジストリの tarball を直接取得します。
+- GitHub Actions ワークフロー (release-binaries) を追加しました。タグ push (v*) または手動実行で3アプリの musl バイナリをビルドして Release に添付します。
 
 ## v.7.0.4 の主な変更点
 

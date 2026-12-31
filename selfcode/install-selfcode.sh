@@ -26,7 +26,7 @@ LOCAL_SRC="${SELFCODE_LOCAL_SRC:-}"
 # cachy-UI の /selfcode/ プロキシ経由で使うため、別ポート (3339) の公開は不要。
 SKIP_SERVE="${SELFCODE_SKIP_SERVE:-0}"
 # インストール先はプライマリユーザーのホーム配下の専用 workspace にする。
-# cachy-UI の git ワークスペース外に置き、node_modules (約175MB) をコミットしない。
+# cachy-UI の git ワークスペース外に置く。サーバーは Rust バイナリ (musl 静的リンク)。
 PRIMARY_USER=$(getent passwd 1000 | cut -d: -f1 2>/dev/null || echo "")
 if [[ -z "$PRIMARY_USER" && -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
   PRIMARY_USER="$SUDO_USER"
@@ -66,26 +66,73 @@ info() { printf '\033[1;32m[install]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[install]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m[install]\033[0m %s\n' "$*" >&2; exit 1; }
 
-# root でなければ sudo 経由で実行する
+
+# ---- Rust バイナリ取得 ----
+# GitHub Releases の musl 静的バイナリを優先し、取得できない場合は
+# 同梱ソースから cargo build (musl 静的リンク) にフォールバックする。
+# Node / npm / node-pty は不要。
+RELEASE_REPO="${CACHYUI_RELEASE_REPO:-hirogura/cachyui}"
+RELEASE_TAG="${CACHYUI_RELEASE_TAG:-}"
 maybe_sudo() {
   if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
+}
+fetch_rust_binary() {
+  local asset="$1" dest="$2" rust_dir="$3" bin_name="$4"
+  local url tmp
+  if [ -n "$RELEASE_TAG" ]; then
+    url="https://github.com/${RELEASE_REPO}/releases/download/${RELEASE_TAG}/${asset}"
+  else
+    url="https://github.com/${RELEASE_REPO}/releases/latest/download/${asset}"
+  fi
+  tmp="$(mktemp)"
+  printf '[install] Rustバイナリを取得中: %s\n' "$url"
+  if curl -fsSL -o "$tmp" "$url" && [ -s "$tmp" ]; then
+    install -m 0755 "$tmp" "$dest"
+    rm -f "$tmp"
+    printf '[install] Releaseバイナリを配置しました: %s\n' "$dest"
+    return 0
+  fi
+  rm -f "$tmp"
+  printf '[install] Releaseバイナリを取得できませんでした。cargo build にフォールバックします\n'
+  [ -f "$rust_dir/Cargo.toml" ] || { echo "ERROR: Rustソースが見つかりません: $rust_dir" >&2; return 1; }
+  export PATH="$TARGET_HOME/.cargo/bin:$HOME/.cargo/bin:$PATH"
+  if ! command -v cargo >/dev/null 2>&1; then
+    printf '[install] cargo が無いため rustup をインストールします\n'
+    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+  if ! command -v musl-gcc >/dev/null 2>&1; then
+    printf '[install] musl-gcc をインストールします\n'
+    if command -v pacman >/dev/null 2>&1; then
+      maybe_sudo pacman -S --needed --noconfirm musl
+    elif command -v apt-get >/dev/null 2>&1; then
+      maybe_sudo apt-get install -y musl-tools
+    fi
+  fi
+  command -v musl-gcc >/dev/null 2>&1 || { echo "ERROR: musl-gcc が必要です (pacman -S musl / apt-get install musl-tools)" >&2; return 1; }
+  if [ "$(id -u)" -eq 0 ] && [ -n "${PRIMARY_USER:-}" ] && [ "$PRIMARY_USER" != "root" ] && [ -x "$TARGET_HOME/.cargo/bin/cargo" ]; then
+    runuser -u "$PRIMARY_USER" -- env HOME="$TARGET_HOME" PATH="$TARGET_HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" bash -c "cd '$rust_dir' && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl"
+  else
+    (cd "$rust_dir" && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl)
+  fi
+  install -m 0755 "$rust_dir/target/x86_64-unknown-linux-musl/release/$bin_name" "$dest"
 }
 
 # ---- 前提条件チェック（Ubuntu/Debian と Arch/CachyOS を自動判別） ----
 pkg_install_hint() {
   if command -v pacman >/dev/null 2>&1; then
-    echo "sudo pacman -S --needed --noconfirm git curl nodejs npm"
+    echo "sudo pacman -S --needed --noconfirm git curl python"
   elif command -v apt-get >/dev/null 2>&1; then
-    echo "sudo apt-get install -y git curl nodejs npm"
+    echo "sudo apt-get install -y git curl python3"
   else
-    echo "パッケージマネージャで git / curl / nodejs / npm をインストール"
+    echo "パッケージマネージャで git / curl / python3 をインストール"
   fi
 }
 # ---- 足りない前提パッケージの自動インストール ----
 # Debian/Ubuntu 系では eatmydata が使えれば apt の fsync 待ちが消え、
 # 大量の .deb 展開 (node 関連パッケージなど) が大幅に速くなる。
 MISSING=""
-for cmd in git curl node npm python3 make gcc; do
+for cmd in git curl python3; do
   command -v "$cmd" >/dev/null 2>&1 || MISSING="$MISSING $cmd"
 done
 if [ -n "$MISSING" ]; then
@@ -93,14 +140,13 @@ if [ -n "$MISSING" ]; then
     PKGS=""
     for cmd in $MISSING; do
       case "$cmd" in
-        node) PKGS="$PKGS nodejs" ;;
-        make|gcc) PKGS="$PKGS $1" ;;
+        python3) PKGS="$PKGS $1" ;;
         *) PKGS="$PKGS $cmd" ;;
       esac
     done
   }
   if command -v apt-get >/dev/null 2>&1; then
-    map_pkgs build-essential
+    map_pkgs python3
     info "不足している依存パッケージをインストール中:$PKGS"
     command -v eatmydata >/dev/null 2>&1 || maybe_sudo apt-get install -y eatmydata >/dev/null
     if command -v eatmydata >/dev/null 2>&1; then
@@ -109,17 +155,12 @@ if [ -n "$MISSING" ]; then
       maybe_sudo apt-get install -y $PKGS
     fi
   elif command -v pacman >/dev/null 2>&1; then
-    map_pkgs base-devel
+    map_pkgs python
     info "不足している依存パッケージをインストール中:$PKGS"
     maybe_sudo pacman -S --needed --noconfirm $PKGS
   else
     die "不足コマンド:$MISSING 先にインストールしてください (例: $(pkg_install_hint))"
   fi
-fi
-
-NODE_MAJOR="$(node -e 'console.log(process.versions.node.split(".")[0])')"
-if [ "$NODE_MAJOR" -lt 18 ]; then
-  die "Node.js 18 以上が必要です (現在: $(node --version))"
 fi
 
 info "インストール先: $INSTALL_DIR"
@@ -131,9 +172,9 @@ fi
 
 # ---- ソース取得（同梱ソースのコピー、またはリポジトリから取得） ----
 if [ -n "$LOCAL_SRC" ]; then
-  [ -f "$LOCAL_SRC/server.js" ] || die "同梱ソースが見つかりません: $LOCAL_SRC"
+  [ -f "$LOCAL_SRC/public/index.html" ] || die "同梱ソースが見つかりません: $LOCAL_SRC"
   maybe_sudo mkdir -p "$INSTALL_DIR"
-  maybe_sudo cp -a "$LOCAL_SRC/." "$INSTALL_DIR/"
+  maybe_sudo tar -C "$LOCAL_SRC" --exclude=node_modules --exclude=rust/target --exclude=selfcode -cf - . | maybe_sudo tar -C "$INSTALL_DIR" -xf -
 elif [ -d "$INSTALL_DIR/.git" ]; then
   warn "$INSTALL_DIR に既存のクローンがあります。最新版に更新します。"
   git -C "$INSTALL_DIR" fetch origin "$BRANCH"
@@ -149,30 +190,31 @@ else
   maybe_sudo git clone --branch "$BRANCH" --depth 1 "$REPO_URL" "$INSTALL_DIR"
 fi
 
-# ---- 依存関係のインストール ----
-info "npm install を実行中..."
-maybe_sudo sh -c "cd '$INSTALL_DIR' && npm install --no-audit --no-fund"
+# ---- Rust バイナリ取得 (Release 優先、無ければ cargo build) ----
+fetch_rust_binary "selfcode-x86_64-unknown-linux-musl" "$INSTALL_DIR/selfcode" "$INSTALL_DIR/rust" "selfcode" \
+  || die "Rustバイナリの取得に失敗しました"
 
-# ---- node-pty ネイティブモジュールのビルド確認 ----
-# npm 12 以降はインストールスクリプトが既定でブロックされるため、node-pty の
-# ビルド (node-gyp rebuild) がスキップされて起動時に落ちることがある。
-# package.json の allowScripts で許可済みだが、念のため明示的に承認・再ビルドする
-# (古い npm には install-scripts サブコマンドが無いためガードする)。
-# pty.node が既にあれば node-gyp の再コンパイルを飛ばして更新を高速化する
-if [ -f "$INSTALL_DIR/node_modules/node-pty/build/Release/pty.node" ]; then
-  info "node-pty は既にビルド済みのため再ビルドをスキップします"
-else
-  if (maybe_sudo sh -c "cd '$INSTALL_DIR' && npm install-scripts --help >/dev/null 2>&1"); then
-    info "node-pty のインストールスクリプトを承認・再ビルド中..."
-    maybe_sudo sh -c "cd '$INSTALL_DIR' && npm install-scripts approve node-pty >/dev/null && npm rebuild node-pty --no-audit --no-fund"
-  else
-    maybe_sudo sh -c "cd '$INSTALL_DIR' && npm rebuild node-pty --no-audit --no-fund"
+# ---- フロント資産 (monaco / xterm) ----
+# npm は使わず、npm レジストリの tarball を直接取得して node_modules へ展開する。
+fetch_npm_tarball() {
+  local pkg="$1" ver="$2" dest="$3"
+  if [ -d "$dest" ] && [ -n "$(ls -A "$dest" 2>/dev/null)" ]; then
+    info "フロント資産は取得済みのためスキップ: $pkg"
+    return 0
   fi
-fi
-# ビルド成果物が無ければここで失敗させる (起動時の分かりにくいクラッシュを防ぐ)
-if [ ! -f "$INSTALL_DIR/node_modules/node-pty/build/Release/pty.node" ]; then
-  die "node-pty のビルドに失敗しました。ビルドツール (base-devel / build-essential, python3) を確認して再実行してください"
-fi
+  local name="${pkg##*/}"
+  local url="https://registry.npmjs.org/${pkg}/-/${name}-${ver}.tgz"
+  local tmp
+  tmp="$(mktemp)"
+  info "フロント資産を取得中: $pkg@$ver"
+  curl -fsSL -o "$tmp" "$url" || die "フロント資産の取得に失敗しました: $url"
+  maybe_sudo mkdir -p "$dest"
+  maybe_sudo tar -xzf "$tmp" --strip-components=1 -C "$dest"
+  rm -f "$tmp"
+}
+fetch_npm_tarball "monaco-editor" "0.52.2" "$INSTALL_DIR/node_modules/monaco-editor"
+fetch_npm_tarball "@xterm/xterm" "6.0.0" "$INSTALL_DIR/node_modules/@xterm/xterm"
+fetch_npm_tarball "@xterm/addon-fit" "0.11.0" "$INSTALL_DIR/node_modules/@xterm/addon-fit"
 
 # ---- systemd サービス登録（自動） ----
 if [ -d /etc/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
@@ -219,10 +261,7 @@ fi
 TAILNET_URL=""
 if [ "$SKIP_SERVE" != "1" ] && command -v tailscale >/dev/null 2>&1 && tailscale status >/dev/null 2>&1; then
   TAILNET_DNS=""
-  TS_JSON="$(tailscale status --json 2>/dev/null || true)"
-  if [ -n "$TS_JSON" ]; then
-    TAILNET_DNS="$(printf '%s' "$TS_JSON" | node -e 'let d="";process.stdin.on("data",c=>d+=c);process.stdin.on("end",()=>{try{const j=JSON.parse(d);const n=(j.Self&&j.Self.DNSName)||"";console.log(n.replace(/\.$/,""))}catch{}})')"
-  fi
+  TAILNET_DNS="$(tailscale status --json 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin)['Self']['DNSName'].rstrip('.'))" 2>/dev/null || true)"
   if [ -n "$TAILNET_DNS" ]; then
     info "Tailscale serve を設定中..."
     if tailscale serve --bg --https=3339 http://127.0.0.1:3339 2>/dev/null; then

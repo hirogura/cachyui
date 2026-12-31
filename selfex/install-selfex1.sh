@@ -29,8 +29,6 @@ BROWSE_ROOT="/"
 PORT=3362
 OO_PORT=3322
 SERVICE_NAME="selfex"
-NODE_MIN_VERSION=18
-NODE_VERSION_TO_INSTALL="22"
 REPO_URL="https://github.com/hirogura/selfex.git"
 
 # ── 色付きログ ─────────────────────────────────────────────────────────────────
@@ -38,6 +36,59 @@ info()  { echo -e "\033[1;34m[INFO]\033[0m  $*"; }
 ok()    { echo -e "\033[1;32m[ OK ]\033[0m  $*"; }
 warn()  { echo -e "\033[1;33m[WARN]\033[0m  $*"; }
 die()   { echo -e "\033[1;31m[ERR ]\033[0m  $*" >&2; exit 1; }
+
+
+# ---- Rust バイナリ取得 ----
+# GitHub Releases の musl 静的バイナリを優先し、取得できない場合は
+# 同梱ソースから cargo build (musl 静的リンク) にフォールバックする。
+# Node / npm / node-pty は不要。
+RELEASE_REPO="${CACHYUI_RELEASE_REPO:-hirogura/cachyui}"
+RELEASE_TAG="${CACHYUI_RELEASE_TAG:-}"
+maybe_sudo() {
+  if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
+}
+fetch_rust_binary() {
+  local asset="$1" dest="$2" rust_dir="$3" bin_name="$4"
+  local url tmp
+  if [ -n "$RELEASE_TAG" ]; then
+    url="https://github.com/${RELEASE_REPO}/releases/download/${RELEASE_TAG}/${asset}"
+  else
+    url="https://github.com/${RELEASE_REPO}/releases/latest/download/${asset}"
+  fi
+  tmp="$(mktemp)"
+  printf '[install] Rustバイナリを取得中: %s\n' "$url"
+  if curl -fsSL -o "$tmp" "$url" && [ -s "$tmp" ]; then
+    install -m 0755 "$tmp" "$dest"
+    rm -f "$tmp"
+    printf '[install] Releaseバイナリを配置しました: %s\n' "$dest"
+    return 0
+  fi
+  rm -f "$tmp"
+  printf '[install] Releaseバイナリを取得できませんでした。cargo build にフォールバックします\n'
+  [ -f "$rust_dir/Cargo.toml" ] || { echo "ERROR: Rustソースが見つかりません: $rust_dir" >&2; return 1; }
+  export PATH="$TARGET_HOME/.cargo/bin:$HOME/.cargo/bin:$PATH"
+  if ! command -v cargo >/dev/null 2>&1; then
+    printf '[install] cargo が無いため rustup をインストールします\n'
+    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+  if ! command -v musl-gcc >/dev/null 2>&1; then
+    printf '[install] musl-gcc をインストールします\n'
+    if command -v pacman >/dev/null 2>&1; then
+      maybe_sudo pacman -S --needed --noconfirm musl
+    elif command -v apt-get >/dev/null 2>&1; then
+      maybe_sudo apt-get install -y musl-tools
+    fi
+  fi
+  command -v musl-gcc >/dev/null 2>&1 || { echo "ERROR: musl-gcc が必要です (pacman -S musl / apt-get install musl-tools)" >&2; return 1; }
+  if [ "$(id -u)" -eq 0 ] && [ -n "${PRIMARY_USER:-}" ] && [ "$PRIMARY_USER" != "root" ] && [ -x "$TARGET_HOME/.cargo/bin/cargo" ]; then
+    runuser -u "$PRIMARY_USER" -- env HOME="$TARGET_HOME" PATH="$TARGET_HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" bash -c "cd '$rust_dir' && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl"
+  else
+    (cd "$rust_dir" && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl)
+  fi
+  install -m 0755 "$rust_dir/target/x86_64-unknown-linux-musl/release/$bin_name" "$dest"
+}
+
 
 # ── OS 判別（Debian 系 / Arch 系 = CachyOS 含む） ──────────────────────────────
 OS_ID=""; OS_LIKE=""
@@ -57,89 +108,29 @@ else
   info "Debian 系 OS として処理します (ID=${OS_ID:-unknown})"
 fi
 
-# ── 必須コマンドの自動インストール（git / rsync / curl / python3 / ビルドツール） ─────
-# node-pty は Linux 用 prebuild を同梱しないため、インストール時に node-gyp ビルドが
-# 必須。gcc/make/g++ が無いと pty.node が生成されず、ターミナルが
-# 「Failed to load native module: pty.node」で失敗する（CachyOS 最小構成で発生）。
+# ── 必須コマンドの自動インストール（git / rsync / curl / python3） ─────────────
+# サーバーは Rust バイナリ (musl 静的リンク) のため Node / npm / ビルドツールは不要。
 ensure_deps() {
   local need=0
   command -v git >/dev/null 2>&1 || need=1
   command -v rsync >/dev/null 2>&1 || need=1
   command -v curl >/dev/null 2>&1 || need=1
   command -v python3 >/dev/null 2>&1 || need=1
-  command -v gcc >/dev/null 2>&1 || need=1
-  command -v make >/dev/null 2>&1 || need=1
-  command -v g++ >/dev/null 2>&1 || need=1
   if [ "${need}" -eq 0 ]; then return 0; fi
   info "不足している必須コマンドをインストールします..."
   if [ "${IS_ARCH}" -eq 1 ]; then
-    pacman -Sy --needed --noconfirm git rsync curl python base-devel
+    pacman -Sy --needed --noconfirm git rsync curl python
   else
     apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git rsync curl python3 build-essential
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git rsync curl python3
   fi
-}
-
-# ── Node.js 自動インストール ──────────────────────────────────────────────────
-install_nodejs() {
-  info "Node.js をインストール中..."
-  if [ -f /etc/debian_version ]; then
-    info "Debian/Ubuntu を検出。NodeSource からインストールします..."
-    apt-get update -qq
-    apt-get install -y -qq ca-certificates curl gnupg
-    mkdir -p /etc/apt/keyrings
-    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg 2>/dev/null || true
-    echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_VERSION_TO_INSTALL}.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list >/dev/null
-    apt-get update -qq
-    apt-get install -y -qq nodejs
-  elif [ -f /etc/redhat-release ]; then
-    info "RHEL/CentOS を検出。NodeSource からインストールします..."
-    curl -fsSL https://rpm.nodesource.com/setup_${NODE_VERSION_TO_INSTALL}.x | bash -
-    yum install -y nodejs
-  elif command -v apk >/dev/null 2>&1; then
-    info "Alpine Linux を検出。apk からインストールします..."
-    apk add --no-cache nodejs npm
-  elif command -v pacman >/dev/null 2>&1; then
-    info "Arch 系 Linux（CachyOS 等）を検出。pacman からインストールします..."
-    pacman -Sy --needed --noconfirm nodejs npm
-  elif command -v zypper >/dev/null 2>&1; then
-    info "openSUSE を検出。zypper からインストールします..."
-    zypper install -y nodejs npm
-  else
-    info "nvm でインストールします..."
-    export NVM_DIR="/tmp/nvm_install"
-    mkdir -p "$NVM_DIR"
-    curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
-    . "${NVM_DIR}/nvm.sh"
-    nvm install "${NODE_VERSION_TO_INSTALL}"
-    nvm use "${NODE_VERSION_TO_INSTALL}"
-    NODE_BIN=$(which node)
-    NPM_BIN=$(which npm)
-    ln -sf "$NODE_BIN" /usr/local/bin/node
-    ln -sf "$NPM_BIN" /usr/local/bin/npm
-    rm -rf "$NVM_DIR"
-  fi
-  if ! command -v node >/dev/null 2>&1; then
-    die "Node.js のインストールに失敗しました"
-  fi
-  ok "Node.js v$(node -v) のインストール完了"
 }
 
 # ── 前提チェック ───────────────────────────────────────────────────────────────
 info "前提確認..."
-if ! command -v node >/dev/null 2>&1; then
-  warn "Node.js が見つかりません"
-  install_nodejs
-fi
-NODE_VERSION=$(node -v | sed 's/v//' | cut -d. -f1)
-if [ "$NODE_VERSION" -lt "$NODE_MIN_VERSION" ]; then
-  warn "Node.js v${NODE_VERSION} は古いです (必要: v${NODE_MIN_VERSION}以上)"
-  install_nodejs
-fi
-command -v npm >/dev/null 2>&1 || die "npm が見つかりません"
 ensure_deps
 command -v git >/dev/null 2>&1 || die "git が見つかりません"
-ok "前提 OK (Node.js v$(node -v), git 利用可)"
+ok "前提 OK (git 利用可、サーバーは Rust バイナリ)"
 
 # ── OnlyOffice について ───────────────────────────────────────────────────────
 # selfEx のインストール時には OnlyOffice をインストールしない
@@ -157,14 +148,14 @@ ok "ディレクトリ作成完了"
 if [ -n "$LOCAL_SRC" ]; then
   info "同梱ソースをコピー中..."
   [ -f "$LOCAL_SRC/server/server.js.template" ] || die "同梱ソースが見つかりません: $LOCAL_SRC"
-  rsync -a "$LOCAL_SRC/" "$INSTALL_DIR/"
+  rsync -a --exclude 'rust/target' --exclude 'server/node_modules' --exclude 'server/server.js' --exclude 'selfex' "$LOCAL_SRC/" "$INSTALL_DIR/"
   ok "同梱ソースのコピー完了"
 else
   info "GitHub からクローン中..."
   TMP_CLONE="/tmp/selfex-clone-$$"
   git clone --depth 1 "${REPO_URL}" "${TMP_CLONE}"
   rm -rf "${TMP_CLONE}/server/node_modules"
-  rsync -a "${TMP_CLONE}/" "${INSTALL_DIR}/"
+  rsync -a --exclude 'rust/target' --exclude 'server/node_modules' "${TMP_CLONE}/" "${INSTALL_DIR}/"
   rm -rf "${TMP_CLONE}"
   ok "クローン完了"
 fi
@@ -187,37 +178,13 @@ ok "設定反映完了"
 # ── OnlyOffice セットアップ ──────────────────────────────────────────────────
 info "OnlyOffice はインストールしません"
 
-# ── npm install ───────────────────────────────────────────────────────────────
-info "npm install 実行中..."
-cd "${INSTALL_DIR}/server"
-npm install --omit=dev 2>&1 | tail -3
-# ── node-pty ネイティブビルドの確実化 ─────────────────────────────────────────
-# node-pty は Linux 用 prebuild を同梱しないため、node-gyp でのコンパイルが必須。
-# npm v11 以降は install scripts が既定でブロックされるため、明示的に許可して
-# rebuild する。許可なくスキップされると pty.node が生成されず、ターミナルが
-# 「Failed to load native module: pty.node」で失敗する（CachyOS で発生を確認）。
-if npm install-scripts ls 2>/dev/null | grep -q "node-pty"; then
-  info "node-pty の install script を許可して rebuild します..."
-  npm install-scripts approve --no-allow-scripts-pin node-pty 2>&1 | tail -2 || true
-  npm rebuild node-pty 2>&1 | tail -3 || true
-fi
-if [ ! -f "${INSTALL_DIR}/server/node_modules/node-pty/build/Release/pty.node" ]; then
-  warn "pty.node が見つかりません。node-gyp で直接ビルドを試みます..."
-  (cd "${INSTALL_DIR}/server/node_modules/node-pty" && npx --yes node-gyp rebuild 2>&1 | tail -5) || true
-fi
-if [ -f "${INSTALL_DIR}/server/node_modules/node-pty/build/Release/pty.node" ]; then
-  ok "node-pty ビルド確認 OK"
-else
-  warn "node-pty のビルドに失敗しました。ターミナルが使えません。"
-  warn "ビルドツール (Arch: base-devel python / Debian: build-essential python3) を確認し、"
-  warn "  cd ${INSTALL_DIR}/server && npm install-scripts approve node-pty && npm rebuild node-pty"
-  warn "を実行してください。"
-fi
-ok "npm install 完了"
+# ── Rust バイナリ取得 (Release 優先、無ければ cargo build) ─────────────────────
+fetch_rust_binary "selfex-x86_64-unknown-linux-musl" "${INSTALL_DIR}/selfex" "${INSTALL_DIR}/rust" "selfex" \
+  || die "Rustバイナリの取得に失敗しました"
+ok "Rustバイナリ配置完了: ${INSTALL_DIR}/selfex"
 
 # ── systemd サービス作成 ─────────────────────────────────────────────────────
-NODE_BIN=$(command -v node)
-info "systemd サービスを作成 (Node: ${NODE_BIN})..."
+info "systemd サービスを作成 (Rustバイナリ)..."
 cat > "/etc/systemd/system/${SERVICE_NAME}.service" << SVCEOF
 [Unit]
 Description=selfEx File Manager
@@ -225,11 +192,10 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=${INSTALL_DIR}/server
-ExecStart=${NODE_BIN} server.js
+WorkingDirectory=${INSTALL_DIR}
+ExecStart=${INSTALL_DIR}/selfex
 Restart=always
 RestartSec=5
-Environment=NODE_ENV=production
 
 [Install]
 WantedBy=multi-user.target
@@ -245,7 +211,7 @@ fi
 # ポートを占有している全プロセスを強制停止
 # 注意: パターンは自分自身 (bash -c "$(curl...)") にマッチしないように
 # [.] の文字クラスで自己マッチを回避する
-pkill -f "node server[.]js" 2>/dev/null || true
+pkill -f "node server[.]js|selfex-main/selfex" 2>/dev/null || true
 sleep 2
 
 # ── サービス起動 ─────────────────────────────────────────────────────────────

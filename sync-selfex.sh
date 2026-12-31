@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # cachy-UI に同梱された selfEx ソースをインストール先へ反映する。
-# サーバーは Rust 版のため、反映先で cargo build --release してバイナリを配置する。
+# サーバーは Rust 版のため、反映先で cargo build --release --target x86_64-unknown-linux-musl
+# (musl 静的リンク) してバイナリを配置する。
 # server.js (シークレットを含む生成物) / node_modules は保持する。
 # Rust 版は起動時に server.js から設定値 (PORT / ONLYOFFICE_PORT / ROOT_DIR /
 # ONLYOFFICE_SECRET) を読み取るため、server.js は設定の正本として残す。
@@ -37,6 +38,12 @@ fi
 export PATH="$TARGET_HOME/.cargo/bin:$PATH"
 command -v cargo >/dev/null 2>&1 || {
   echo "cargo が見つかりません。Rustツールチェーンをインストールしてください (例: sudo pacman -S rustup && rustup default stable)。" >&2
+  exit 1
+}
+
+# musl 静的リンクには musl-gcc が必要 (ring 等の C コードを含むクレートのため)
+command -v musl-gcc >/dev/null 2>&1 || {
+  echo "musl-gcc が見つかりません。インストールしてください (例: sudo pacman -S musl / sudo apt-get install -y musl-tools)。" >&2
   exit 1
 }
 
@@ -80,11 +87,11 @@ fi
 echo "Rust版 selfEx をビルドします..."
 # rustup のツールチェーンは対象ユーザー側にあるため、root 実行時はそのユーザーでビルドする
 if [[ "$(id -u)" -eq 0 && -n "$PRIMARY_USER" && "$PRIMARY_USER" != "root" ]]; then
-  runuser -u "$PRIMARY_USER" -- env HOME="$TARGET_HOME" PATH="$TARGET_HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" bash -c "cd '$DEST/rust' && cargo build --release"
+  runuser -u "$PRIMARY_USER" -- env HOME="$TARGET_HOME" PATH="$TARGET_HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" bash -c "cd '$DEST/rust' && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl"
 else
-  (cd "$DEST/rust" && cargo build --release)
+  (cd "$DEST/rust" && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl)
 fi
-install -m 0755 "$DEST/rust/target/release/selfex" "$DEST/selfex"
+install -m 0755 "$DEST/rust/target/x86_64-unknown-linux-musl/release/selfex" "$DEST/selfex"
 
 systemctl restart selfex.service
 echo "selfEx (Rust版) を反映し、サービスを再起動しました。"
