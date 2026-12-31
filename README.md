@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.7.0.2**
+現在のバージョン: **v.7.0.3**
+
+## v.7.0.3 の主な変更点
+
+- EasyLXD のサーバーを Node.js から Rust に書き換えました (easylxd/rust/)。フロント (public/) は外置きでディスクから配信するため、フロント修正は再ビルド不要です。API・apps.json の形式は互換で、既存の LXD コンテナには影響しません。sync-easylxd.sh は反映先で cargo build --release してバイナリを配置します。
 
 ## v.7.0.2 の主な変更点
 
