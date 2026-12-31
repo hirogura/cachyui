@@ -56,5 +56,57 @@ else
 fi
 install -m 0755 "$DEST/rust/target/x86_64-unknown-linux-musl/release/easy-lxd" "$DEST/easy-lxd"
 
+# 既存インストールの systemd unit が Node 版 (ExecStart が node .../server.js) の
+# ままなら、Rust バイナリ起動へ書き換える。既に Rust 版なら何もしない (冪等)。
+# unit が無い / 想定外の ExecStart / 書き換え失敗の場合は警告を表示するだけで
+# 全体は止めず、従来通り再起動を試みる。
+ensure_rust_unit() {
+  local service="$1" binary="$2"
+  local unit_dir="${SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
+  local unit="$unit_dir/${service}.service"
+  if [[ ! -f "$unit" ]]; then
+    echo "警告: $unit が見つからないため、unit の書き換えをスキップします。" >&2
+    return 0
+  fi
+  local exec_cmd
+  exec_cmd=$(sed -n 's/^ExecStart=//p' "$unit" | head -n 1)
+  if [[ -z "$exec_cmd" ]]; then
+    echo "警告: $unit に ExecStart が無いため、unit の書き換えをスキップします。" >&2
+    return 0
+  fi
+  if [[ "$exec_cmd" == "$binary" || "$exec_cmd" == "$binary "* ]]; then
+    return 0
+  fi
+  if [[ ! "$exec_cmd" =~ (^|[/[:space:]])node([[:space:]]|$) ]]; then
+    echo "警告: $unit の ExecStart が想定外 ($exec_cmd) のため、書き換えをスキップします。" >&2
+    return 0
+  fi
+  if [[ ! -e "$unit.bak-node" ]]; then
+    if ! cp -a "$unit" "$unit.bak-node"; then
+      echo "警告: $unit のバックアップに失敗したため、書き換えをスキップします (sudo で実行してください)。" >&2
+      return 0
+    fi
+  fi
+  local tmp
+  tmp=$(mktemp) || { echo "警告: 一時ファイルを作成できないため、unit の書き換えをスキップします。" >&2; return 0; }
+  if NEW_EXEC="$binary" awk '
+      /^ExecStart=/ && $0 ~ /(^|[^A-Za-z0-9_.-])node([^A-Za-z0-9_.-]|$)/ {
+        print "ExecStart=" ENVIRON["NEW_EXEC"]; next
+      }
+      { print }
+    ' "$unit" > "$tmp" && cat "$tmp" > "$unit"; then
+    rm -f "$tmp"
+    echo "$unit の ExecStart を Rust 版 ($binary) へ書き換えました (旧 unit: $unit.bak-node)。"
+    if [[ "$unit_dir" == "/etc/systemd/system" ]]; then
+      systemctl daemon-reload || echo "警告: systemctl daemon-reload に失敗しました。" >&2
+    fi
+  else
+    rm -f "$tmp"
+    echo "警告: $unit の書き換えに失敗しました (sudo で実行してください)。" >&2
+  fi
+  return 0
+}
+
+ensure_rust_unit easy-lxd "$DEST/easy-lxd"
 systemctl restart easy-lxd.service
 echo "Easy LXD (Rust版) を反映し、サービスを再起動しました。"

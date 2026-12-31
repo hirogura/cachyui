@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.7.0.5**
+現在のバージョン: **v.7.0.6**
+
+## v.7.0.6 の主な変更点
+
+- sync スクリプト3本 (sync-selfcode.sh / sync-easylxd.sh / sync-selfex.sh) が、既存インストールの systemd unit が Node 版 (ExecStart が node .../server.js) のままの場合に、再起動前に Rust バイナリ起動へ自動で書き換えるようになりました (旧 unit は .bak-node にバックアップ)。別PCで cachy-UI をアップデートして各アプリの更新を実行するだけで、既存インストールも Rust 版へ移行します。既に Rust 版の unit はそのままです。
 
 ## v.7.0.5 の主な変更点
 
