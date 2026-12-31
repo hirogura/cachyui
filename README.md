@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.7.0.1**
+現在のバージョン: **v.7.0.2**
+
+## v.7.0.2 の主な変更点
+
+- selfcode のサーバーを Node.js から Rust に書き換えました (selfcode/rust/)。フロント (public/ と monaco/xterm) は外置きでディスクから配信するため、フロント修正は再ビルド不要です。Node / npm / node-pty が不要になり、CachyOS のアップデートで npm まわりが壊れて起動できなくなる問題を避けられます。sync-selfcode.sh は反映先で cargo build --release してバイナリを配置します。
 
 ## v.7.0.1 の主な変更点
 
