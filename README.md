@@ -3,7 +3,11 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.7.0.6**
+現在のバージョン: **v.7.0.7**
+
+## v.7.0.7 の主な変更点
+
+- sync スクリプト3本 (sync-selfcode.sh / sync-easylxd.sh / sync-selfex.sh) が、GitHub Releases の musl バイナリを優先取得するようになりました。現在のバージョンに対応するタグを先に試し、無ければ latest を試します。sha256 ファイルも取得して検証し、不一致の場合はそのバイナリを使いません。取得できない場合のみ従来の cargo build にフォールバックするため、cargo / musl-gcc が無いPCでも各アプリの更新だけで Rust 版へ移行できます。取得先は CACHYUI_RELEASE_REPO / CACHYUI_RELEASE_TAG で上書きでき、上書き時はそのタグのみ試します。
 
 ## v.7.0.6 の主な変更点
 

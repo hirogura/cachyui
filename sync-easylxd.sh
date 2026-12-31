@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # cachy-UI に同梱された Easy LXD ソースをインストール先へ反映する。
 # node_modules / apps.json / dtv.json（ランタイムデータ）はそのまま残し、ソースファイルだけ上書きする。
-# サーバーは Rust 版のため、反映先で cargo build --release --target x86_64-unknown-linux-musl
-# (musl 静的リンク) してバイナリを配置する。
+# サーバーは Rust 版のため、GitHub Releases の musl 静的バイナリを優先取得し
+# (sha256 検証付き)、取得できない場合のみ反映先で cargo build --release
+# --target x86_64-unknown-linux-musl してバイナリを配置する。
 set -euo pipefail
 
 # sudo 経由でも対象ユーザーのホームを使う
@@ -33,28 +34,118 @@ fi
 
 # sudo 経由では対象ユーザーの ~/.cargo/bin が PATH に無いことがある
 export PATH="$TARGET_HOME/.cargo/bin:$PATH"
-command -v cargo >/dev/null 2>&1 || {
-  echo "cargo が見つかりません。Rustツールチェーンをインストールしてください (例: sudo pacman -S rustup && rustup default stable)。" >&2
-  exit 1
+
+# ---- Rust バイナリ取得 ----
+# GitHub Releases の musl 静的バイナリを優先取得し (sha256 検証付き)、
+# 取得できない場合のみ同梱ソースから cargo build (musl 静的リンク) に
+# フォールバックする。そのため cargo / musl-gcc が無い環境でも Release
+# 取得で完結する。取得タグは現在の cachy-UI バージョンに対応するタグを
+# 先に試し、無ければ latest を試す。CACHYUI_RELEASE_REPO /
+# CACHYUI_RELEASE_TAG で取得先を上書きでき、上書き時はそのタグのみ試す
+# (install スクリプト側と揃えた環境変数)。
+CACHYUI_VERSION="v7.0.7"
+RELEASE_REPO="${CACHYUI_RELEASE_REPO:-hirogura/cachyui}"
+RELEASE_TAG="${CACHYUI_RELEASE_TAG:-}"
+
+download_file() {
+  local url="$1" out="$2"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --connect-timeout 15 -o "$out" "$url"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$out" "$url"
+  else
+    echo "curl / wget が見つかりません。" >&2
+    return 1
+  fi
 }
 
-# musl 静的リンクには musl-gcc が必要 (ring 等の C コードを含むクレートのため)
-command -v musl-gcc >/dev/null 2>&1 || {
-  echo "musl-gcc が見つかりません。インストールしてください (例: sudo pacman -S musl / sudo apt-get install -y musl-tools)。" >&2
-  exit 1
+# 指定タグ (latest 可) の Release アセットを取得し、sha256 を検証して配置する。
+# 取得失敗・検証失敗の場合はそのバイナリを使わず 1 を返す。
+try_release_binary() {
+  local tag="$1" asset="$2" dest="$3"
+  local base tmpdir expected actual
+  if [[ "$tag" == "latest" ]]; then
+    base="https://github.com/${RELEASE_REPO}/releases/latest/download"
+  else
+    base="https://github.com/${RELEASE_REPO}/releases/download/${tag}"
+  fi
+  tmpdir=$(mktemp -d) || return 1
+  echo "Releaseバイナリを取得します: ${base}/${asset}"
+  if ! download_file "${base}/${asset}" "$tmpdir/$asset" || [[ ! -s "$tmpdir/$asset" ]]; then
+    echo "Releaseバイナリを取得できませんでした (${tag})。" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  if ! download_file "${base}/${asset}.sha256" "$tmpdir/${asset}.sha256" || [[ ! -s "$tmpdir/${asset}.sha256" ]]; then
+    echo "sha256 ファイルを取得できませんでした (${tag})。このバイナリは使いません。" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  expected=$(awk 'NR == 1 { print tolower($1) }' "$tmpdir/${asset}.sha256") || expected=""
+  if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "sha256 ファイルの形式が不正です (${tag})。このバイナリは使いません。" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  if ! command -v sha256sum >/dev/null 2>&1; then
+    echo "sha256sum が見つからないため検証できません。このバイナリは使いません。" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  actual=$(sha256sum "$tmpdir/$asset" | awk '{ print tolower($1) }') || actual=""
+  if [[ "$actual" != "$expected" ]]; then
+    echo "sha256 が一致しません (${tag})。このバイナリは使いません。" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  if ! install -m 0755 "$tmpdir/$asset" "$dest"; then
+    echo "Releaseバイナリの配置に失敗しました: $dest" >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  rm -rf "$tmpdir"
+  echo "Releaseバイナリを配置しました (sha256 検証済み, ${tag}): $dest"
+  return 0
+}
+
+fetch_rust_binary() {
+  local asset="$1" dest="$2" rust_dir="$3" bin_name="$4"
+  local tags=()
+  if [[ -n "$RELEASE_TAG" ]]; then
+    tags=("$RELEASE_TAG")
+  else
+    tags=("$CACHYUI_VERSION" "latest")
+  fi
+  local tag
+  for tag in "${tags[@]}"; do
+    if try_release_binary "$tag" "$asset" "$dest"; then
+      return 0
+    fi
+  done
+  echo "Releaseバイナリを取得できなかったため、cargo build にフォールバックします..."
+  # フォールバック時のみ cargo / musl-gcc が必要
+  command -v cargo >/dev/null 2>&1 || {
+    echo "cargo が見つかりません。Rustツールチェーンをインストールしてください (例: sudo pacman -S rustup && rustup default stable)。" >&2
+    return 1
+  }
+  # musl 静的リンクには musl-gcc が必要 (ring 等の C コードを含むクレートのため)
+  command -v musl-gcc >/dev/null 2>&1 || {
+    echo "musl-gcc が見つかりません。インストールしてください (例: sudo pacman -S musl / sudo apt-get install -y musl-tools)。" >&2
+    return 1
+  }
+  # rustup のツールチェーンは対象ユーザー側にあるため、root 実行時はそのユーザーでビルドする
+  if [[ "$(id -u)" -eq 0 && -n "$PRIMARY_USER" && "$PRIMARY_USER" != "root" ]]; then
+    runuser -u "$PRIMARY_USER" -- env HOME="$TARGET_HOME" PATH="$TARGET_HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" bash -c "cd '$rust_dir' && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl" || return 1
+  else
+    (cd "$rust_dir" && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl) || return 1
+  fi
+  install -m 0755 "$rust_dir/target/x86_64-unknown-linux-musl/release/$bin_name" "$dest"
 }
 
 echo "同梱ソースを反映します: $SRC -> $DEST"
 tar -C "$SRC" --exclude=node_modules --exclude=rust/target --exclude=easy-lxd --exclude=apps.json --exclude=dtv.json -cf - . | tar -C "$DEST" -xf -
 
-echo "Rust版 Easy LXD をビルドします..."
-# rustup のツールチェーンは対象ユーザー側にあるため、root 実行時はそのユーザーでビルドする
-if [[ "$(id -u)" -eq 0 && -n "$PRIMARY_USER" && "$PRIMARY_USER" != "root" ]]; then
-  runuser -u "$PRIMARY_USER" -- env HOME="$TARGET_HOME" PATH="$TARGET_HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" bash -c "cd '$DEST/rust' && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl"
-else
-  (cd "$DEST/rust" && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl)
-fi
-install -m 0755 "$DEST/rust/target/x86_64-unknown-linux-musl/release/easy-lxd" "$DEST/easy-lxd"
+fetch_rust_binary "easy-lxd-x86_64-unknown-linux-musl" "$DEST/easy-lxd" "$DEST/rust" "easy-lxd"
 
 # 既存インストールの systemd unit が Node 版 (ExecStart が node .../server.js) の
 # ままなら、Rust バイナリ起動へ書き換える。既に Rust 版なら何もしない (冪等)。
