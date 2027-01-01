@@ -3,7 +3,12 @@
 Webベースの CachyOS 管理ツール。Tailscale 内の HTTPS 経由でアクセスします。
 [serv-UI](https://github.com/hirogura/servui) (Ubuntu/GRUB/apt) を CachyOS (Limine/pacman) 用に移植したものです。
 
-現在のバージョン: **v.7.0.9**
+現在のバージョン: **v.7.1.0**
+
+## v.7.1.0 の主な変更点
+
+- VMmanager Rust版で url_for のURLがエスケープされCSS/JSが読み込めず
+  画面が白くなる問題を修正。
 
 ## v.7.0.9 の主な変更点
 

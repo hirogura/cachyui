@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.7.0.9")
+app = FastAPI(title="cachy-UI", version="v.7.1.0")
 
 
 class CrossSiteGuardMiddleware:
@@ -5635,7 +5635,7 @@ async def system_selfupdate():
         # (旧版から更新する場合は旧 main.py がこの指定を付けないため、
         #  新しい setup.sh 側の同期で4アプリも更新される)
         "bash /tmp/cachyui-update/setup.sh --no-restart --skip-sysupdate"
-        " --skip-bundled-sync selfcode,easylxd,selfex",
+        " --skip-bundled-sync selfcode,easylxd,selfex,vmmanager",
     ] + _bundled_sync_script_lines() + [
         'echo "[cachy-UI update] done $(date)"',
         "echo __CACHYUI_UPDATE_DONE__",

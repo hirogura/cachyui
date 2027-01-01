@@ -46,7 +46,7 @@ export PATH="$TARGET_HOME/.cargo/bin:$PATH"
 # 先に試し、無ければ latest を試す。CACHYUI_RELEASE_REPO /
 # CACHYUI_RELEASE_TAG で取得先を上書きでき、上書き時はそのタグのみ試す
 # (install スクリプト側と揃えた環境変数)。
-CACHYUI_VERSION="v7.0.9"
+CACHYUI_VERSION="v7.1.0"
 RELEASE_REPO="${CACHYUI_RELEASE_REPO:-hirogura/cachyui}"
 RELEASE_TAG="${CACHYUI_RELEASE_TAG:-}"
 

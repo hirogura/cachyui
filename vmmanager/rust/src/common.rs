@@ -165,18 +165,23 @@ pub async fn render(cfg: &Config, name: &str, mut ctx: Value) -> Response {
     let templates_dir = cfg.base_dir.join("templates");
     let mut env = minijinja::Environment::new();
     env.set_loader(minijinja::path_loader(&templates_dir));
+    // url_for の戻り値は Flask と同様にエスケープしない ("/" が &#x2f; になると
+    // CSS/JS が読み込めず画面が白くなるため safe 文字列で返す)。
     env.add_function("url_for", |endpoint: String, kwargs: minijinja::value::Kwargs| {
-        match endpoint.as_str() {
+        let url = match endpoint.as_str() {
             "index" => "/".to_string(),
             "static" => {
                 let filename: String = kwargs.get("filename").unwrap_or_default();
                 format!("/static/{}", filename)
             }
             other => format!("/{}", other),
-        }
+        };
+        minijinja::Value::from_safe_string(url)
     });
     env.add_filter("tojson", |v: minijinja::Value| {
-        serde_json::to_string(&v).unwrap_or_else(|_| "null".to_string())
+        minijinja::Value::from_safe_string(
+            serde_json::to_string(&v).unwrap_or_else(|_| "null".to_string()),
+        )
     });
     env.add_function("get_flashed_messages", |kwargs: minijinja::value::Kwargs| {
         let _ = kwargs;

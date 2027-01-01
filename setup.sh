@@ -364,9 +364,9 @@ fi
 
 # --- 同梱アプリ (selfcode / Disk Manager) のソースをインストール先へ反映 ---
 # cachy-UI を更新した際に同梱版も最新版になるようにする。未インストールならスキップ。
-# 本体アップデート (selfupdate) から呼ばれた場合は、selfcode / EasyLXD / selfEx の
-# 3アプリは --skip-bundled-sync で除かれ、呼び出し側で結果付きで実行される
-# (二重実行の回避)。旧版から更新する場合はこの指定が無いため、ここで3アプリも
+# 本体アップデート (selfupdate) から呼ばれた場合は、selfcode / EasyLXD / selfEx /
+# VMmanager の4アプリは --skip-bundled-sync で除かれ、呼び出し側で結果付きで
+# 実行される (二重実行の回避)。旧版から更新する場合はこの指定が無いため、ここで4アプリも
 # 同期される。結果は __CACHYUI_SYNC_RESULT__ マーカーとしてログに残し、
 # 未インストール (skipped) と失敗 (failed) を区別する。同期の失敗で
 # セットアップ全体は失敗扱いにしない。
