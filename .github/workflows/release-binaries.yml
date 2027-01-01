@@ -32,9 +32,9 @@ jobs:
           - app: selfex
             dir: selfex/rust
             bin: selfex
-        - app: vmmanager
-          dir: vmmanager/rust
-          bin: vmmanager
+          - app: vmmanager
+            dir: vmmanager/rust
+            bin: vmmanager
     steps:
       - uses: actions/checkout@v4
       - name: Install musl tools
