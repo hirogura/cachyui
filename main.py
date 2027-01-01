@@ -51,7 +51,7 @@ from fastapi.templating import Jinja2Templates
 
 IS_ROOT = os.getuid() == 0
 
-app = FastAPI(title="cachy-UI", version="v.7.0.8")
+app = FastAPI(title="cachy-UI", version="v.7.0.9")
 
 
 class CrossSiteGuardMiddleware:
@@ -5502,6 +5502,7 @@ CACHYUI_BUNDLED_SYNC_APPS = (
     ("selfcode", "selfcode", "sync-selfcode.sh"),
     ("easylxd", "EasyLXD", "sync-easylxd.sh"),
     ("selfex", "selfEx", "sync-selfex.sh"),
+    ("vmmanager", "VMmanager", "sync-vmmanager.sh"),
 )
 _SYNC_RESULT_RE = re.compile(
     r"^__CACHYUI_SYNC_RESULT__ app=(\S+) status=(success|skipped|failed)\s*$",
@@ -5528,7 +5529,7 @@ def _parse_bundled_sync_results(log_text: str) -> list:
 
 
 def _bundled_sync_script_lines() -> list:
-    """本体更新成功後に同梱3アプリを sync する bash 行を返す。
+    """本体更新成功後に同梱4アプリを sync する bash 行を返す。
 
     - インストール済みかどうかは sync スクリプト自身の判定に任せ、
       「インストール先が見つかりません」で終了した場合は skipped とする。
@@ -5593,7 +5594,7 @@ async def system_selfupdate():
     完了後はフロントエンドが自動で再起動→リフレッシュを実行する。
     システム全体更新 (pacman -Syu) は行わず cachy-UIのみ更新する。
     システム更新はパッケージ管理/Cachy-Updateから個別に実行する。
-    セットアップ完了後・完了マーカーの前に、同梱3アプリ
+    セットアップ完了後・完了マーカーの前に、同梱4アプリ
     (selfcode / EasyLXD / selfEx) の sync を順に実行する。
     """
     try:
@@ -5628,11 +5629,11 @@ async def system_selfupdate():
         'fi',
         "rm -rf /tmp/cachyui-update",
         "git clone --depth 1 https://github.com/hirogura/cachyui.git /tmp/cachyui-update",
-        # setup.sh 側の同梱同期と二重実行にならないよう、3アプリは
+        # setup.sh 側の同梱同期と二重実行にならないよう、4アプリは
         # setup.sh では除き、下で結果マーカー付きで順に実行する。
         # 他の同梱アプリは setup.sh 側で従来通り同期される。
         # (旧版から更新する場合は旧 main.py がこの指定を付けないため、
-        #  新しい setup.sh 側の同期で3アプリも更新される)
+        #  新しい setup.sh 側の同期で4アプリも更新される)
         "bash /tmp/cachyui-update/setup.sh --no-restart --skip-sysupdate"
         " --skip-bundled-sync selfcode,easylxd,selfex",
     ] + _bundled_sync_script_lines() + [

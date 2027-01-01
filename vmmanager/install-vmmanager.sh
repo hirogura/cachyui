@@ -28,6 +28,59 @@ PORT=8090
 NOVNC_DIR="/usr/share/novnc"
 NOVNC_REPO="https://github.com/novnc/noVNC.git"
 
+# ---- Rust バイナリ取得 ----
+# GitHub Releases の musl 静的バイナリを優先し、取得できない場合は
+# 同梱ソースから cargo build (musl 静的リンク) にフォールバックする。
+# Python venv / Flask は不要 (websockify のみ外部コマンド)。
+RELEASE_REPO="${CACHYUI_RELEASE_REPO:-hirogura/cachyui}"
+RELEASE_TAG="${CACHYUI_RELEASE_TAG:-}"
+maybe_sudo() {
+  if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
+}
+fetch_rust_binary() {
+  local asset="$1" dest="$2" rust_dir="$3" bin_name="$4"
+  local url tmp
+  if [ -n "$RELEASE_TAG" ]; then
+    url="https://github.com/${RELEASE_REPO}/releases/download/${RELEASE_TAG}/${asset}"
+  else
+    url="https://github.com/${RELEASE_REPO}/releases/latest/download/${asset}"
+  fi
+  tmp="$(mktemp)"
+  printf '[install] Rustバイナリを取得中: %s\n' "$url"
+  if curl -fsSL -o "$tmp" "$url" && [ -s "$tmp" ]; then
+    install -m 0755 "$tmp" "$dest"
+    rm -f "$tmp"
+    printf '[install] Releaseバイナリを配置しました: %s\n' "$dest"
+    return 0
+  fi
+  rm -f "$tmp"
+  printf '[install] Releaseバイナリを取得できませんでした。cargo build にフォールバックします\n'
+  [ -f "$rust_dir/Cargo.toml" ] || { echo "ERROR: Rustソースが見つかりません: $rust_dir" >&2; return 1; }
+  export PATH="$TARGET_HOME/.cargo/bin:$HOME/.cargo/bin:$PATH"
+  if ! command -v cargo >/dev/null 2>&1; then
+    printf '[install] cargo が無いため rustup をインストールします\n'
+    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+  if ! command -v musl-gcc >/dev/null 2>&1; then
+    printf '[install] musl-gcc をインストールします\n'
+    if command -v pacman >/dev/null 2>&1; then
+      maybe_sudo pacman -S --needed --noconfirm musl
+    elif command -v apt-get >/dev/null 2>&1; then
+      maybe_sudo apt-get install -y musl-tools
+    fi
+  fi
+  command -v musl-gcc >/dev/null 2>&1 || { echo "ERROR: musl-gcc が必要です (pacman -S musl / apt-get install musl-tools)" >&2; return 1; }
+  if [ "$(id -u)" -eq 0 ] && [ -n "${PRIMARY_USER:-}" ] && [ "$PRIMARY_USER" != "root" ] && [ -x "$TARGET_HOME/.cargo/bin/cargo" ]; then
+    runuser -u "$PRIMARY_USER" -- env HOME="$TARGET_HOME" PATH="$TARGET_HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" bash -c "cd '$rust_dir' && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl"
+  else
+    (cd "$rust_dir" && (rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true) && cargo build --release --target x86_64-unknown-linux-musl)
+  fi
+  install -m 0755 "$rust_dir/target/x86_64-unknown-linux-musl/release/$bin_name" "$dest"
+}
+
+
+
 echo "=========================================="
 echo " VM Manager Web UI - インストールスクリプト"
 echo "=========================================="
@@ -294,9 +347,8 @@ if [ "${DISTRO_FAMILY}" = "arch" ]; then
     wait_for_pacman_lock
     pacman -Sy --needed --noconfirm \
         python \
-        python-pip \
         libvirt \
-        libvirt-python \
+        websockify \
         qemu-desktop \
         qemu-system-x86 \
         qemu-img \
@@ -320,9 +372,6 @@ else
     apt_update_with_retry
     apt_install_with_retry -qq \
         python3 \
-        python3-venv \
-        python3-pip \
-        python3-libvirt \
         libvirt-daemon \
         libvirt-daemon-system \
         libvirt-clients \
@@ -571,7 +620,7 @@ if [ -n "${LOCAL_SRC}" ]; then
     echo "同梱ソースをコピーします: ${LOCAL_SRC} -> ${INSTALL_DIR}"
     [ -f "${LOCAL_SRC}/app.py" ] || { echo "エラー: 同梱ソースが見つかりません: ${LOCAL_SRC}" >&2; exit 1; }
     mkdir -p "${INSTALL_DIR}"
-    cp -a "${LOCAL_SRC}/." "${INSTALL_DIR}/"
+    tar -C "${LOCAL_SRC}" --exclude='rust/target' --exclude='vmmanager' --exclude='venv' -cf - . | tar -C "${INSTALL_DIR}" -xf -
 else
     if [ -d "${INSTALL_DIR}/.git" ]; then
         echo "既存のリポジトリを更新します: ${INSTALL_DIR}"
@@ -588,19 +637,13 @@ else
     fi
 fi
 
-echo "[6/9] Python 仮想環境を作成中..."
-if [ -d "${INSTALL_DIR}/venv" ]; then
-    rm -rf "${INSTALL_DIR}/venv"
-fi
-# libvirt の system バインディングを使うため --system-site-packages を付ける
-python3 -m venv --system-site-packages "${INSTALL_DIR}/venv"
-chmod +x "${INSTALL_DIR}/venv/bin/python"
+echo "[6/9] Rust バイナリを取得中... (Release 優先、venv 不要)"
+fetch_rust_binary "vmmanager-x86_64-unknown-linux-musl" "${INSTALL_DIR}/vmmanager" "${INSTALL_DIR}/rust" "vmmanager"
 
-echo "[7/9] Flask / websockify をインストール中..."
-"${INSTALL_DIR}/venv/bin/pip" install --quiet --upgrade pip
-"${INSTALL_DIR}/venv/bin/pip" install --quiet flask flask-sock simple-websocket websockify
-# systemd から起動した app.py が venv 外からでも websockify を見つけられるよう symlink
-ln -sf "${INSTALL_DIR}/venv/bin/websockify" /usr/local/bin/websockify 2>/dev/null || true
+echo "[7/9] websockify を確認中..."
+if ! command -v websockify >/dev/null 2>&1; then
+    echo "警告: websockify が見つかりません。VNCコンソールを使う場合はインストールしてください"
+fi
 
 if [ "${DISTRO_FAMILY}" = "arch" ]; then
     echo "[7b/9] noVNC を配置中... (${NOVNC_DIR})"
@@ -628,7 +671,7 @@ Requires=libvirtd.service
 Type=simple
 User=root
 WorkingDirectory=${INSTALL_DIR}
-ExecStart=${INSTALL_DIR}/venv/bin/python ${INSTALL_DIR}/app.py
+ExecStart=${INSTALL_DIR}/vmmanager
 Restart=on-failure
 RestartSec=5
 
